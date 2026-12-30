@@ -22,6 +22,8 @@ export interface WashablePart {
   noise: Uint8Array;
   initialGrimeSum: number;
   remainingGrimeSum: number;
+  bottomInitialSum: number;
+  bottomRemainingSum: number;
   areaWeight: number;
   surfaceArea: number;
 }
@@ -104,6 +106,8 @@ export class Item3DSimulation {
 
   private totalInitialGrime = 0;
   private totalRemainingGrime = 0;
+  private totalBottomInitial = 0;
+  private totalBottomRemaining = 0;
 
   constructor(job: JobDefinition, snapshot?: string) {
     this.job = job;
@@ -111,9 +115,9 @@ export class Item3DSimulation {
       grimeResolution: 52,
       geometrySegments: 18,
       pixelRatioCap: 1.75,
-      cleanTargetPercent: 96.5,
+      cleanTargetPercent: 97.2,
     };
-    this.cleanTargetPercent = Math.min(95.8, fidelity.cleanTargetPercent);
+    this.cleanTargetPercent = Math.max(97.2, fidelity.cleanTargetPercent);
 
     const subject: ItemSubject = job.itemSubject ?? "hydrant";
     this.buildSubject(subject, fidelity.grimeResolution, fidelity.geometrySegments);
@@ -239,6 +243,8 @@ export class Item3DSimulation {
       noise,
       initialGrimeSum: 0,
       remainingGrimeSum: 0,
+      bottomInitialSum: 0,
+      bottomRemainingSum: 0,
       areaWeight,
       surfaceArea: 1,
     };
@@ -296,6 +302,8 @@ export class Item3DSimulation {
 
     this.totalInitialGrime = 0;
     this.totalRemainingGrime = 0;
+    this.totalBottomInitial = 0;
+    this.totalBottomRemaining = 0;
 
     for (let pIdx = 0; pIdx < this.parts.length; pIdx++) {
       const part = this.parts[pIdx]!;
@@ -359,6 +367,9 @@ export class Item3DSimulation {
         if (Math.abs(area) < 1e-6) continue;
         const invArea = 1 / area;
 
+        // Mark downward-facing triangles (normal.y < -0.5) as 2 so underside cleaning is enforced
+        const reachFlag = normal.y < -0.5 ? 2 : 1;
+
         // Fast path: clearly visible and not intersecting any other part's AABB
         if (nearbyOthers.length === 0 && centroidVisible) {
           visibleArea += triArea;
@@ -366,13 +377,15 @@ export class Item3DSimulation {
             const py = y + 0.5;
             const row = y * res;
             for (let x = minX; x <= maxX; x++) {
-              if (part.reachable[row + x] === 1) continue;
+              if (part.reachable[row + x] === reachFlag) continue;
               const px = x + 0.5;
               const w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * invArea;
               const w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * invArea;
               const w2 = 1 - w0 - w1;
               if (w0 >= -0.015 && w1 >= -0.015 && w2 >= -0.015) {
-                part.reachable[row + x] = 1;
+                if (part.reachable[row + x]! < reachFlag) {
+                  part.reachable[row + x] = reachFlag;
+                }
               }
             }
           }
@@ -404,7 +417,9 @@ export class Item3DSimulation {
               for (let dy = 0; dy < 2 && y + dy <= maxY; dy++) {
                 const row = (y + dy) * res;
                 for (let dx = 0; dx < 2 && x + dx <= maxX; dx++) {
-                  part.reachable[row + x + dx] = 1;
+                  if (part.reachable[row + x + dx]! < reachFlag) {
+                    part.reachable[row + x + dx] = reachFlag;
+                  }
                 }
               }
             }
@@ -416,20 +431,29 @@ export class Item3DSimulation {
       }
 
       let sum = 0;
+      let bottomSum = 0;
       const total = res * res;
       for (let i = 0; i < total; i++) {
         if (part.reachable[i] === 0) {
           part.grime[i] = 0;
         } else {
-          sum += part.grime[i]!;
+          const g = part.grime[i]!;
+          sum += g;
+          if (part.reachable[i] === 2) {
+            bottomSum += g;
+          }
         }
       }
 
       part.surfaceArea = Math.max(0.01, visibleArea);
       part.initialGrimeSum = sum;
       part.remainingGrimeSum = sum;
+      part.bottomInitialSum = bottomSum;
+      part.bottomRemainingSum = bottomSum;
       this.totalInitialGrime += sum;
       this.totalRemainingGrime += sum;
+      this.totalBottomInitial += bottomSum;
+      this.totalBottomRemaining += bottomSum;
       this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
     }
   }
@@ -1738,18 +1762,35 @@ export class Item3DSimulation {
     return Math.max(0, Math.min(100, raw));
   }
 
+  public getBottomPercentClean(): number {
+    if (this.totalBottomInitial <= 0) return 100;
+    const raw = (1 - this.totalBottomRemaining / this.totalBottomInitial) * 100;
+    return Math.max(0, Math.min(100, raw));
+  }
+
   /**
-   * Scales cleanliness smoothly against cleanTargetPercent so visibly spotless
-   * models always climb cleanly to 100% without getting stuck at ~95%.
+   * Scales cleanliness smoothly against cleanTargetPercent while capping at 99%
+   * until both the underside and every major part meet the strictness threshold.
    */
   public getPercentClean(): number {
+    if (this.isComplete()) return 100;
     const raw = this.getRawPercentClean();
-    if (raw >= this.cleanTargetPercent) return 100;
-    return Math.max(0, Math.min(99.9, (raw / this.cleanTargetPercent) * 100));
+    return Math.max(0, Math.min(99, (raw / this.cleanTargetPercent) * 100));
   }
 
   public isComplete(): boolean {
-    return this.getRawPercentClean() >= this.cleanTargetPercent;
+    if (this.getRawPercentClean() < this.cleanTargetPercent) return false;
+    // Enforce cleaning the underside (bottom-facing surfaces) so players can't skip it
+    if (this.totalBottomInitial > 0 && this.getBottomPercentClean() < 88) {
+      return false;
+    }
+    // Enforce that no major washable part is left noticeably dirty
+    for (const part of this.parts) {
+      if (part.initialGrimeSum <= 0 || part.surfaceArea < 0.7) continue;
+      const partClean = (1 - part.remainingGrimeSum / part.initialGrimeSum) * 100;
+      if (partClean < 88) return false;
+    }
+    return true;
   }
 
   public applySprayAtUV(
@@ -1816,6 +1857,10 @@ export class Item3DSimulation {
           part.grime[idx] = next;
           part.remainingGrimeSum -= diff;
           this.totalRemainingGrime -= diff;
+          if (part.reachable[idx] === 2) {
+            part.bottomRemainingSum = Math.max(0, part.bottomRemainingSum - diff);
+            this.totalBottomRemaining = Math.max(0, this.totalBottomRemaining - diff);
+          }
           grimeRemoved += diff;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
@@ -1850,12 +1895,33 @@ export class Item3DSimulation {
     for (const part of this.parts) {
       part.grime.fill(0);
       part.remainingGrimeSum = 0;
+      part.bottomRemainingSum = 0;
       this.rebuildPartRect(part, 0, 0, part.res - 1, part.res - 1);
     }
     this.totalRemainingGrime = 0;
+    this.totalBottomRemaining = 0;
   }
 
   public findDirtiestPartWorldPosition(): { pos: THREE.Vector3; partId: string } | null {
+    // If underside still needs cleaning, point directly to the dirtiest bottom part
+    if (this.totalBottomInitial > 0 && this.getBottomPercentClean() < 90) {
+      let worstBottom: WashablePart | null = null;
+      let worstBottomRatio = 0.08;
+      for (const part of this.parts) {
+        if (part.bottomInitialSum <= 0) continue;
+        const ratio = part.bottomRemainingSum / part.bottomInitialSum;
+        if (ratio > worstBottomRatio) {
+          worstBottomRatio = ratio;
+          worstBottom = part;
+        }
+      }
+      if (worstBottom) {
+        const pos = new THREE.Vector3();
+        worstBottom.mesh.getWorldPosition(pos);
+        return { pos, partId: worstBottom.id };
+      }
+    }
+
     let worst: WashablePart | null = null;
     let worstRatio = 0.015;
     for (const part of this.parts) {
@@ -1937,6 +2003,7 @@ export class Item3DSimulation {
       if (binary.length !== partCount * bytesPerPart) return;
 
       let totalRem = 0;
+      let totalBotRem = 0;
       let offset = 0;
 
       for (const part of this.parts) {
@@ -1949,6 +2016,7 @@ export class Item3DSimulation {
         }
 
         let partRem = 0;
+        let partBotRem = 0;
         for (let y = 0; y < res; y++) {
           const sy = Math.min(sample - 1, Math.floor((y / res) * sample));
           for (let x = 0; x < res; x++) {
@@ -1962,15 +2030,21 @@ export class Item3DSimulation {
             const clamped = restoredVal <= 18 ? 0 : Math.min(part.grime[idx]!, restoredVal);
             part.grime[idx] = clamped;
             partRem += clamped;
+            if (part.reachable[idx] === 2) {
+              partBotRem += clamped;
+            }
           }
         }
 
         part.remainingGrimeSum = partRem;
+        part.bottomRemainingSum = partBotRem;
         totalRem += partRem;
+        totalBotRem += partBotRem;
         this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
       }
 
       this.totalRemainingGrime = totalRem;
+      this.totalBottomRemaining = totalBotRem;
     } catch {
       // Ignore malformed snapshots safely
     }

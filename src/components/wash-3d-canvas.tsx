@@ -122,7 +122,7 @@ export function Wash3DCanvas({
       renderer = new THREE.WebGLRenderer({
         canvas: webglCanvas,
         antialias: true,
-        alpha: true,
+        alpha: false,
         powerPreference: "high-performance",
       });
     } catch {
@@ -131,6 +131,7 @@ export function Wash3DCanvas({
 
     const dpr = Math.min(window.devicePixelRatio || 1, fidelity.pixelRatioCap);
     renderer.setPixelRatio(dpr);
+    renderer.setClearColor(0xeef4fa, 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     // Bright studio outdoor lighting so clean vs dirty contrast pops from every angle
@@ -177,9 +178,8 @@ export function Wash3DCanvas({
     }
 
     const resize = () => {
-      const rect = container.getBoundingClientRect();
-      const w = Math.max(120, Math.round(rect.width));
-      const h = Math.max(160, Math.round(rect.height));
+      const w = Math.max(120, Math.round(webglCanvas.clientWidth || container.clientWidth));
+      const h = Math.max(160, Math.round(webglCanvas.clientHeight || container.clientHeight));
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -488,7 +488,7 @@ export function Wash3DCanvas({
         lastRotateX = mid.x;
         lastRotateY = mid.y;
         rotY += dx * 0.013;
-        rotX = Math.max(-1.15, Math.min(1.15, rotX + dy * 0.011));
+        rotX = Math.max(-1.5, Math.min(1.5, rotX + dy * 0.012));
         return;
       }
 
@@ -498,7 +498,7 @@ export function Wash3DCanvas({
         lastRotateX = pos.x;
         lastRotateY = pos.y;
         rotY += dx * 0.012;
-        rotX = Math.max(-1.15, Math.min(1.15, rotX + dy * 0.01));
+        rotX = Math.max(-1.5, Math.min(1.5, rotX + dy * 0.011));
         return;
       }
 
@@ -756,7 +756,7 @@ export function Wash3DCanvas({
   return (
     <div
       ref={containerRef}
-      className={`relative aspect-[3/4] h-full max-h-full max-w-full overflow-hidden rounded-2xl border-2 bg-gradient-to-b from-sky-100 via-slate-50 to-slate-200 shadow-lg transition-shadow ${
+      className={`relative isolate aspect-[3/4] h-full max-h-full max-w-full overflow-hidden rounded-2xl border-2 bg-slate-100 shadow-lg outline-none transition-shadow [-webkit-tap-highlight-color:transparent] focus:outline-none ${
         isCompleted
           ? "border-emerald-400 shadow-emerald-500/20"
           : interactionMode === "rotate"
@@ -764,13 +764,16 @@ export function Wash3DCanvas({
             : "border-slate-300 shadow-slate-900/15"
       }`}
     >
-      <canvas ref={webglCanvasRef} className="block h-full w-full" />
+      <canvas
+        ref={webglCanvasRef}
+        className="block h-full w-full outline-none [-webkit-tap-highlight-color:transparent] focus:outline-none"
+      />
       <canvas
         ref={overlayCanvasRef}
         aria-label={`3D powerwashing item for ${job.title}. Currently in ${
           interactionMode === "spray" ? "Spray" : "Rotate"
         } mode. Drag to ${interactionMode === "spray" ? "spray grime" : "spin the object"}, or use two fingers to spin anytime.`}
-        className="absolute inset-0 block h-full w-full touch-none select-none"
+        className="absolute inset-0 block h-full w-full touch-none select-none outline-none [-webkit-tap-highlight-color:transparent] focus:outline-none"
       />
     </div>
   );
