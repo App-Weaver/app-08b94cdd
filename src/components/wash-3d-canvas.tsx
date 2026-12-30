@@ -354,7 +354,7 @@ export function Wash3DCanvas({
       if (heavyBreakthrough) {
         audioRef.current?.playBreakthrough();
         if (!reducedMotionRef.current) {
-          shakeMag = Math.min(3.0, shakeMag + 1.4);
+          shakeMag = Math.min(0.65, shakeMag + 0.25);
         }
         if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
           try {
@@ -559,10 +559,10 @@ export function Wash3DCanvas({
 
       sim.root.rotation.set(rotX, rotY, 0);
 
-      if (shakeMag > 0.1 && !reducedMotionRef.current) {
-        camera.position.x = (Math.random() - 0.5) * shakeMag * 0.025;
-        camera.position.y = 0.35 + (Math.random() - 0.5) * shakeMag * 0.025;
-        shakeMag *= 0.82;
+      if (shakeMag > 0.05 && !reducedMotionRef.current) {
+        camera.position.x = (Math.random() - 0.5) * shakeMag * 0.012;
+        camera.position.y = 0.35 + (Math.random() - 0.5) * shakeMag * 0.012;
+        shakeMag *= 0.72;
       } else {
         camera.position.x = 0;
         camera.position.y = 0.35;

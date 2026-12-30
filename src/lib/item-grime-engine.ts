@@ -463,6 +463,21 @@ export class Item3DSimulation {
       case "lighthouse":
         this.buildLighthouse(res, seg);
         break;
+      case "phonebooth":
+        this.buildPhoneBooth(res, seg);
+        break;
+      case "gumball":
+        this.buildGumball(res, seg);
+        break;
+      case "foodtruck":
+        this.buildFoodTruck(res, seg);
+        break;
+      case "dino":
+        this.buildDino(res, seg);
+        break;
+      case "fountain":
+        this.buildFountain(res, seg);
+        break;
     }
   }
 
@@ -1274,6 +1289,439 @@ export class Item3DSimulation {
       metalness: 0.45,
       roughness: 0.3,
       position: [0, 1.62, 0],
+    });
+  }
+
+  private buildPhoneBooth(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Stone sidewalk plinth
+    this.addWashablePart({
+      id: "plinth",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.24, 0.24, 1.24)),
+      cleanHex: 0x475569,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.15,
+      roughness: 0.55,
+      position: [0, -1.26, 0],
+    });
+
+    // Tall crimson kiosk frame
+    this.addWashablePart({
+      id: "kiosk_body",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.06, 2.04, 1.06)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: false,
+      metalness: 0.28,
+      roughness: 0.3,
+      areaWeight: 1.45,
+      position: [0, -0.12, 0],
+    });
+
+    // Sky-tinted glass window panes (front, back, left, right)
+    this.addWashablePart({
+      id: "glass_fb",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 1.32, 1.18)),
+      cleanHex: 0xbae6fd,
+      res,
+      wrapU: false,
+      metalness: 0.45,
+      roughness: 0.16,
+      position: [0, 0.02, 0],
+    });
+
+    this.addWashablePart({
+      id: "glass_lr",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 1.32, 0.76)),
+      cleanHex: 0xbae6fd,
+      res,
+      wrapU: false,
+      metalness: 0.45,
+      roughness: 0.16,
+      position: [0, 0.02, 0],
+    });
+
+    // Illuminated cream "TELEPHONE" transom band
+    this.addWashablePart({
+      id: "transom",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.12, 0.22, 1.12)),
+      cleanHex: 0xfef3c7,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.26,
+      position: [0, 0.94, 0],
+    });
+
+    // Classic curved domed crown roof
+    this.addWashablePart({
+      id: "dome_roof",
+      geometry: new THREE.SphereGeometry(0.66, seg, Math.max(10, Math.round(seg * 0.65))),
+      cleanHex: 0xb91c1c,
+      res,
+      wrapU: true,
+      metalness: 0.3,
+      roughness: 0.28,
+      position: [0, 1.06, 0],
+    });
+  }
+
+  private buildGumball(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Wide cherry-red weighted base
+    this.addWashablePart({
+      id: "base_foot",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.66, 0.94, 0.42, seg)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: true,
+      metalness: 0.35,
+      roughness: 0.28,
+      position: [0, -1.16, 0],
+    });
+
+    // Tapered pedestal column
+    this.addWashablePart({
+      id: "pedestal_col",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.46, 0.62, 0.74, seg)),
+      cleanHex: 0xe11d48,
+      res,
+      wrapU: true,
+      metalness: 0.32,
+      roughness: 0.28,
+      position: [0, -0.58, 0],
+    });
+
+    // Chrome coin mechanism & dispenser chute
+    this.addWashablePart({
+      id: "coin_chute",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.46, 0.48, 0.34)),
+      cleanHex: 0xe2e8f0,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.7,
+      roughness: 0.2,
+      position: [0, -0.54, 0.56],
+    });
+
+    // Oversized bright candy globe
+    this.addWashablePart({
+      id: "candy_globe",
+      geometry: new THREE.SphereGeometry(0.84, seg, Math.max(12, Math.round(seg * 0.75))),
+      cleanHex: 0x38bdf8,
+      res,
+      wrapU: true,
+      metalness: 0.22,
+      roughness: 0.16,
+      areaWeight: 1.5,
+      position: [0, 0.52, 0],
+    });
+
+    // Cherry-red top lid cap
+    this.addWashablePart({
+      id: "top_lid",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.56, 0.68, 0.22, seg)),
+      cleanHex: 0xdc2626,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.38,
+      roughness: 0.26,
+      position: [0, 1.36, 0],
+    });
+
+    // Gold finial knob
+    this.addWashablePart({
+      id: "finial",
+      geometry: new THREE.SphereGeometry(0.2, seg, Math.max(8, Math.round(seg * 0.6))),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.65,
+      roughness: 0.22,
+      position: [0, 1.56, 0],
+    });
+  }
+
+  private buildFoodTruck(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Main mango-yellow truck body
+    this.addWashablePart({
+      id: "truck_body",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 1.24, 2.38)),
+      cleanHex: 0xf59e0b,
+      res,
+      wrapU: false,
+      metalness: 0.22,
+      roughness: 0.3,
+      areaWeight: 1.5,
+      position: [0, 0.0, 0],
+    });
+
+    // Crisp cream roof cap
+    this.addWashablePart({
+      id: "roof_cap",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.22, 0.16, 2.42)),
+      cleanHex: 0xfffbeb,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.15,
+      roughness: 0.34,
+      position: [0, 0.7, 0],
+    });
+
+    // Coral-red angled serving awning on right side
+    this.addWashablePart({
+      id: "awning",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.56, 0.14, 1.38)),
+      cleanHex: 0xef4444,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.15,
+      roughness: 0.38,
+      position: [0.82, 0.42, -0.18],
+      rotation: [0, 0, -0.35],
+    });
+
+    // Teal serving counter ledge
+    this.addWashablePart({
+      id: "counter",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.32, 0.12, 1.32)),
+      cleanHex: 0x14b8a6,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.25,
+      roughness: 0.3,
+      position: [0.72, -0.14, -0.18],
+    });
+
+    // Giant rooftop golden taco marquee sign
+    this.addWashablePart({
+      id: "taco_sign",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.46, 0.46, 0.24, seg)),
+      cleanHex: 0xfacc15,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.2,
+      roughness: 0.3,
+      position: [0, 1.06, -0.12],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Sky-blue front windshield
+    this.addWashablePart({
+      id: "windshield",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.98, 0.48, 0.12)),
+      cleanHex: 0x38bdf8,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.48,
+      roughness: 0.18,
+      position: [0, 0.26, 1.22],
+    });
+
+    // Four chunky truck wheels
+    const wheels: Array<[string, number, number]> = [
+      ["wheel_fl", -0.62, 0.78],
+      ["wheel_fr", 0.62, 0.78],
+      ["wheel_rl", -0.62, -0.78],
+      ["wheel_rr", 0.62, -0.78],
+    ];
+    for (const [id, wx, wz] of wheels) {
+      this.addWashablePart({
+        id,
+        geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.34, 0.34, 0.24, seg)),
+        cleanHex: 0x1e293b,
+        res: smallRes,
+        wrapU: true,
+        metalness: 0.18,
+        roughness: 0.6,
+        position: [wx, -0.72, wz],
+        rotation: [0, 0, Math.PI / 2],
+      });
+    }
+  }
+
+  private buildDino(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Sandstone museum pedestal plinth
+    this.addWashablePart({
+      id: "plinth",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.58, 0.34, 2.1)),
+      cleanHex: 0xe7e5e4,
+      res,
+      wrapU: false,
+      metalness: 0.08,
+      roughness: 0.48,
+      position: [0, -1.18, 0],
+    });
+
+    // Chunky emerald T-Rex torso
+    this.addWashablePart({
+      id: "torso",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.84, 0.86, 1.18)),
+      cleanHex: 0x16a34a,
+      res,
+      wrapU: false,
+      metalness: 0.18,
+      roughness: 0.36,
+      areaWeight: 1.4,
+      position: [0, -0.04, 0.05],
+      rotation: [-0.22, 0, 0],
+    });
+
+    // Big sculpted blocky head & snout
+    this.addWashablePart({
+      id: "head",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.68, 0.58, 0.94)),
+      cleanHex: 0x22c55e,
+      res,
+      wrapU: false,
+      metalness: 0.18,
+      roughness: 0.34,
+      position: [0, 0.78, 0.68],
+    });
+
+    // Sweeping back tail
+    this.addWashablePart({
+      id: "tail",
+      geometry: new THREE.ConeGeometry(0.36, 1.28, seg),
+      cleanHex: 0x15803d,
+      res,
+      wrapU: true,
+      metalness: 0.18,
+      roughness: 0.38,
+      position: [0, -0.18, -1.04],
+      rotation: [-Math.PI / 2 - 0.18, 0, 0],
+    });
+
+    // Golden dorsal crest ridge
+    this.addWashablePart({
+      id: "crest",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.22, 0.24, 1.1)),
+      cleanHex: 0xeab308,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.4,
+      roughness: 0.3,
+      position: [0, 0.48, -0.04],
+      rotation: [-0.22, 0, 0],
+    });
+
+    // Sturdy left & right hind legs
+    this.addWashablePart({
+      id: "leg_l",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.32, 0.72, 0.44)),
+      cleanHex: 0x15803d,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.18,
+      roughness: 0.38,
+      position: [-0.36, -0.68, -0.08],
+    });
+
+    this.addWashablePart({
+      id: "leg_r",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.32, 0.72, 0.44)),
+      cleanHex: 0x15803d,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.18,
+      roughness: 0.38,
+      position: [0.36, -0.68, -0.08],
+    });
+  }
+
+  private buildFountain(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.72));
+
+    // Octagonal lower marble basin wall
+    this.addWashablePart({
+      id: "lower_basin",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.26, 1.32, 0.44, 8)),
+      cleanHex: 0xf1f5f9,
+      res,
+      wrapU: true,
+      metalness: 0.12,
+      roughness: 0.35,
+      areaWeight: 1.45,
+      position: [0, -1.06, 0],
+    });
+
+    // Lower sparkling turquoise water pool surface
+    this.addWashablePart({
+      id: "lower_water",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.12, 1.12, 0.14, seg)),
+      cleanHex: 0x38bdf8,
+      res,
+      wrapU: true,
+      metalness: 0.3,
+      roughness: 0.16,
+      position: [0, -0.82, 0],
+    });
+
+    // Center sculpted marble pedestal column
+    this.addWashablePart({
+      id: "center_column",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.34, 0.44, 1.08, seg)),
+      cleanHex: 0xe2e8f0,
+      res,
+      wrapU: true,
+      metalness: 0.12,
+      roughness: 0.36,
+      position: [0, -0.22, 0],
+    });
+
+    // Middle tier flared bowl
+    this.addWashablePart({
+      id: "mid_bowl",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.86, 0.42, 0.34, seg)),
+      cleanHex: 0xf8fafc,
+      res,
+      wrapU: true,
+      metalness: 0.14,
+      roughness: 0.32,
+      position: [0, 0.34, 0],
+    });
+
+    // Upper marble column
+    this.addWashablePart({
+      id: "upper_column",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.24, 0.3, 0.54, seg)),
+      cleanHex: 0xe2e8f0,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.12,
+      roughness: 0.36,
+      position: [0, 0.76, 0],
+    });
+
+    // Top tier crown bowl
+    this.addWashablePart({
+      id: "top_bowl",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.54, 0.26, 0.26, seg)),
+      cleanHex: 0xf8fafc,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.14,
+      roughness: 0.32,
+      position: [0, 1.12, 0],
+    });
+
+    // Gleaming brass water spout spire
+    this.addWashablePart({
+      id: "brass_spire",
+      geometry: new THREE.ConeGeometry(0.2, 0.48, seg),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.65,
+      roughness: 0.24,
+      position: [0, 1.48, 0],
     });
   }
 

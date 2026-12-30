@@ -21,7 +21,12 @@ export type ItemSubject =
   | "tractor"
   | "rocket"
   | "statue"
-  | "lighthouse";
+  | "lighthouse"
+  | "phonebooth"
+  | "foodtruck"
+  | "gumball"
+  | "dino"
+  | "fountain";
 
 export type ItemCategory = "Everyday Object" | "Vehicle" | "Statue & Monument";
 
@@ -457,11 +462,141 @@ export const STORY_JOBS: JobDefinition[] = [
     grimeColor: [96, 82, 74],
     heavyGrimeColor: [52, 40, 36],
     accentColor: "#7C3AED",
-    brief: "The grand finale! Restoring the sunburst boardwalk floor is the toughest job in town—make every plank sparkle.",
-    completionQuote: "You did it! The pavilion shines like opening night. JetWash Co. is officially a neighborhood legend!",
+    brief: "The boardwalk finale! Restoring the sunburst pavilion floor is a classic challenge—make every plank sparkle.",
+    completionQuote: "You did it! The pavilion shines like opening night. Ready for our 3D landmark showcase?",
     difficulty: "Deep Clean",
     heavyRatio: 0.55,
     seed: 8641,
+  },
+  {
+    id: "phonebooth",
+    index: 17,
+    jobType: "item",
+    title: "Red Heritage Phone Booth",
+    client: "Curator Owen",
+    location: "Station Plaza",
+    theme: "clock",
+    itemSubject: "phonebooth",
+    itemCategory: "Everyday Object",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "City Soot & Rain",
+    grimeColor: [94, 88, 86],
+    heavyGrimeColor: [52, 46, 46],
+    accentColor: "#DC2626",
+    brief: "Our classic crimson phone booth at Station Plaza is dulled by exhaust. Spin around to shine the glass panes and domed crown!",
+    completionQuote: "Brilliant scarlet from roof to plinth! Tourists are already lining up for photos.",
+    difficulty: "Medium",
+    heavyRatio: 0.36,
+    seed: 9103,
+  },
+  {
+    id: "gumball",
+    index: 18,
+    jobType: "item",
+    title: "Jumbo Retro Gumball",
+    client: "Sal",
+    location: "Route 9 Diner Lobby",
+    theme: "diner",
+    itemSubject: "gumball",
+    itemCategory: "Everyday Object",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 20,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Syrup Dust & Film",
+    grimeColor: [110, 96, 86],
+    heavyGrimeColor: [68, 52, 44],
+    accentColor: "#E11D48",
+    brief: "Found my grandfather's giant cherry-red gumball machine in the storeroom! Polish the globe, chrome chute, and pedestal.",
+    completionQuote: "Whoa, that candy globe is crystal clear again! Grab a handful on the house!",
+    difficulty: "Medium",
+    heavyRatio: 0.38,
+    seed: 9421,
+  },
+  {
+    id: "foodtruck",
+    index: 19,
+    jobType: "item",
+    title: "Sunny Taco Truck",
+    client: "Chef Rosa",
+    location: "Harbor Food Park",
+    theme: "skate",
+    itemSubject: "foodtruck",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 52,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.0,
+    },
+    grimeLabel: "Road Dust & Grease",
+    grimeColor: [108, 96, 78],
+    heavyGrimeColor: [64, 52, 38],
+    accentColor: "#F59E0B",
+    brief: "Festival weekend left our mango-yellow taco truck coated in dust! Blast the serving awning, rooftop sign, and all four wheels.",
+    completionQuote: "¡Qué brillo! The sunniest food truck on the pier is open for lunch!",
+    difficulty: "Heavy",
+    heavyRatio: 0.44,
+    seed: 9817,
+  },
+  {
+    id: "dino",
+    index: 20,
+    jobType: "item",
+    title: "Museum T-Rex Statue",
+    client: "Dr. Patel",
+    location: "Science Park Lawn",
+    theme: "greenhouse",
+    itemSubject: "dino",
+    itemCategory: "Statue & Monument",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.0,
+    },
+    grimeLabel: "Park Moss & Mud",
+    grimeColor: [96, 102, 80],
+    heavyGrimeColor: [50, 62, 42],
+    accentColor: "#16A34A",
+    brief: "Our beloved emerald T-Rex lawn sculpture is buried under moss. Spin 360° to wash its tail, dorsal plates, and sandstone plinth!",
+    completionQuote: "Roaringly spotless! The field-trip kids are going to cheer when they see Rex gleaming.",
+    difficulty: "Heavy",
+    heavyRatio: 0.48,
+    seed: 10243,
+  },
+  {
+    id: "fountain",
+    index: 21,
+    jobType: "item",
+    title: "Plaza Tiered Fountain",
+    client: "Mayor Lin",
+    location: "Grand Civic Plaza",
+    theme: "clock",
+    itemSubject: "fountain",
+    itemCategory: "Statue & Monument",
+    itemFidelity: {
+      grimeResolution: 56,
+      geometrySegments: 20,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Mineral Scale & Algae",
+    grimeColor: [92, 104, 96],
+    heavyGrimeColor: [46, 62, 54],
+    accentColor: "#0284C7",
+    brief: "The crown jewel of Civic Plaza! Strip the mineral scale off every marble tier, turquoise basin, and the brass spire.",
+    completionQuote: "Magnificent! Every marble tier sparkles in the sun—JetWash Co. is officially a town legend!",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.54,
+    seed: 10711,
   },
 ];
 
@@ -491,6 +626,11 @@ const DAILY_ITEM_SUBJECTS: Array<{
   { subject: "rocket", category: "Statue & Monument", title: "Cosmos Park Rocket", accent: "#E11D48" },
   { subject: "statue", category: "Statue & Monument", title: "Library Owl Monument", accent: "#0F766E" },
   { subject: "lighthouse", category: "Statue & Monument", title: "Bayview Mini Lighthouse", accent: "#DC2626" },
+  { subject: "phonebooth", category: "Everyday Object", title: "Heritage Red Phone Booth", accent: "#DC2626" },
+  { subject: "gumball", category: "Everyday Object", title: "Jumbo Retro Gumball", accent: "#E11D48" },
+  { subject: "foodtruck", category: "Vehicle", title: "Harbor Sunny Taco Truck", accent: "#F59E0B" },
+  { subject: "dino", category: "Statue & Monument", title: "Science Park T-Rex", accent: "#16A34A" },
+  { subject: "fountain", category: "Statue & Monument", title: "Civic Plaza Fountain", accent: "#0284C7" },
 ];
 
 const DAILY_TITLES = [
@@ -538,7 +678,7 @@ export function mulberry32(seed: number): () => number {
 export function createDailyJob(dateKey: string): JobDefinition {
   const seed = hashString(`jetwash-daily-${dateKey}`);
   const rng = mulberry32(seed);
-  const isItemDay = rng() < 0.72;
+  const isItemDay = rng() < 0.8;
   const client = DAILY_CLIENTS[Math.floor(rng() * DAILY_CLIENTS.length)] ?? "Town Resident";
   const heavyRatio = 0.28 + rng() * 0.24;
 

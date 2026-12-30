@@ -200,7 +200,7 @@ export function WashCanvas({
       if (result.heavyBreakthrough) {
         audioRef.current?.playBreakthrough();
         if (!reducedMotionRef.current) {
-          shakeMag = Math.min(3.5, shakeMag + 1.8);
+          shakeMag = Math.min(0.8, shakeMag + 0.32);
         }
         if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
           try {
@@ -307,11 +307,11 @@ export function WashCanvas({
       ctx.save();
       ctx.clearRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
 
-      if (shakeMag > 0.1 && !reducedMotionRef.current) {
-        const sx = (Math.random() - 0.5) * shakeMag * 2;
-        const sy = (Math.random() - 0.5) * shakeMag * 2;
+      if (shakeMag > 0.05 && !reducedMotionRef.current) {
+        const sx = (Math.random() - 0.5) * shakeMag * 1.1;
+        const sy = (Math.random() - 0.5) * shakeMag * 1.1;
         ctx.translate(sx, sy);
-        shakeMag *= 0.82;
+        shakeMag *= 0.72;
       } else {
         shakeMag = 0;
       }
