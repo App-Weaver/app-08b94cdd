@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
+  --background: #f1f5f9;
   --foreground: #0f172a;
-  --primary: #4f46e5;
+  --primary: #0284c7;
 }
 
 @theme inline {
@@ -17,6 +17,17 @@
 body {
   background: var(--background);
   color: var(--foreground);
+  overscroll-behavior: none;
+}
+
+.progress-striped {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22) 0,
+    rgba(255, 255, 255, 0.22) 8px,
+    transparent 8px,
+    transparent 16px
+  );
 }
 
 @keyframes notice-in {
@@ -30,8 +41,38 @@ body {
   }
 }
 
+@keyframes sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
 .animate-notice-in {
-  animation: notice-in 200ms ease-out;
+  animation: notice-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-sheet-up {
+  animation: sheet-up 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-pop-in {
+  animation: pop-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {

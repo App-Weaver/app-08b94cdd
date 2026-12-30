@@ -1,0 +1,519 @@
+"use client";
+
+import { useEffect, useRef, type RefObject } from "react";
+import type { WashAudioEngine } from "@/lib/audio-engine";
+import type { JobDefinition, NozzleType } from "@/lib/game-data";
+import { GrimeSimulation } from "@/lib/grime-engine";
+import {
+  renderCleanSurface,
+  SURFACE_HEIGHT,
+  SURFACE_WIDTH,
+} from "@/lib/surface-renderer";
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  isSparkle?: boolean;
+}
+
+interface WashCanvasProps {
+  job: JobDefinition;
+  resetKey: number;
+  nozzle: NozzleType;
+  spotterTrigger: number;
+  reducedMotion: boolean;
+  audioRef: RefObject<WashAudioEngine | null>;
+  isCompleted: boolean;
+  onProgress: (percent: number, elapsedSeconds: number) => void;
+  onComplete: (stats: { elapsedSeconds: number; efficiency: number }) => void;
+}
+
+const MILESTONES = [25, 50, 75, 90];
+
+export function WashCanvas({
+  job,
+  resetKey,
+  nozzle,
+  spotterTrigger,
+  reducedMotion,
+  audioRef,
+  isCompleted,
+  onProgress,
+  onComplete,
+}: WashCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const nozzleRef = useRef<NozzleType>(nozzle);
+  const reducedMotionRef = useRef(reducedMotion);
+  const onProgressRef = useRef(onProgress);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    nozzleRef.current = nozzle;
+  }, [nozzle]);
+
+  useEffect(() => {
+    reducedMotionRef.current = reducedMotion;
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  const spotterUntilRef = useRef(0);
+  const hotspotsRef = useRef<Array<{ x: number; y: number; heavy: boolean }>>([]);
+  const simRef = useRef<GrimeSimulation | null>(null);
+
+  useEffect(() => {
+    if (spotterTrigger === 0) return;
+    const sim = simRef.current;
+    if (!sim) return;
+    hotspotsRef.current = sim.findDirtyHotspots();
+    spotterUntilRef.current = performance.now() + 3600;
+  }, [spotterTrigger]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // Pre-render the clean surface offscreen
+    const cleanCanvas = document.createElement("canvas");
+    cleanCanvas.width = SURFACE_WIDTH;
+    cleanCanvas.height = SURFACE_HEIGHT;
+    const cleanCtx = cleanCanvas.getContext("2d");
+    if (cleanCtx) {
+      renderCleanSurface(cleanCtx, job.theme, job.seed);
+    }
+
+    const sim = new GrimeSimulation(job);
+    simRef.current = sim;
+    hotspotsRef.current = [];
+    spotterUntilRef.current = 0;
+
+    let pointerActive = false;
+    let hasInteracted = false;
+    let pointerX = SURFACE_WIDTH / 2;
+    let pointerY = SURFACE_HEIGHT / 2;
+    let prevX = pointerX;
+    let prevY = pointerY;
+
+    let startedAt: number | null = null;
+    let completed = false;
+    let completeAnimStart = 0;
+    let shakeMag = 0;
+    let lastMilestoneIdx = -1;
+    let lastProgressReportAt = 0;
+
+    // Track spray efficiency (useful grime removed vs total spray frames)
+    let sprayFrames = 0;
+    let productiveFrames = 0;
+
+    const particles: Particle[] = [];
+
+    const toSurfaceCoords = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((clientX - rect.left) / Math.max(1, rect.width)) * SURFACE_WIDTH;
+      const y = ((clientY - rect.top) / Math.max(1, rect.height)) * SURFACE_HEIGHT;
+      return {
+        x: Math.max(0, Math.min(SURFACE_WIDTH, x)),
+        y: Math.max(0, Math.min(SURFACE_HEIGHT, y)),
+      };
+    };
+
+    const spawnSprayParticles = (
+      x: number,
+      y: number,
+      activeNozzle: NozzleType,
+      grimeRemoved: number,
+    ) => {
+      if (reducedMotionRef.current) return;
+      const count = activeNozzle === "narrow" ? 4 : 3;
+      const [gr, gg, gb] = job.grimeColor;
+
+      for (let i = 0; i < count; i++) {
+        if (particles.length > 90) break;
+        const angle = Math.random() * Math.PI * 2;
+        const speed = activeNozzle === "narrow" ? 1.8 + Math.random() * 3.2 : 1.1 + Math.random() * 2.2;
+        const isGrimeFleck = grimeRemoved > 40 && i === 0;
+        particles.push({
+          x: x + (Math.random() - 0.5) * (activeNozzle === "fan" ? 26 : 8),
+          y: y + (Math.random() - 0.5) * 10,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.8,
+          life: 0,
+          maxLife: 14 + Math.random() * 14,
+          size: isGrimeFleck ? 2.6 + Math.random() * 2 : 1.8 + Math.random() * 2.2,
+          color: isGrimeFleck
+            ? `rgba(${gr},${gg},${gb},0.85)`
+            : i % 2 === 0
+              ? "rgba(224,242,254,0.9)"
+              : "rgba(56,189,248,0.85)",
+        });
+      }
+    };
+
+    const spawnCompletionSparkles = () => {
+      if (reducedMotionRef.current) return;
+      for (let i = 0; i < 36; i++) {
+        particles.push({
+          x: Math.random() * SURFACE_WIDTH,
+          y: Math.random() * SURFACE_HEIGHT,
+          vx: (Math.random() - 0.5) * 1.6,
+          vy: -0.6 - Math.random() * 1.8,
+          life: 0,
+          maxLife: 34 + Math.random() * 26,
+          size: 4 + Math.random() * 4,
+          color: i % 2 === 0 ? "#FEF08A" : "#FFFFFF",
+          isSparkle: true,
+        });
+      }
+    };
+
+    const applyAtSegment = (x0: number, y0: number, x1: number, y1: number) => {
+      if (completed) return;
+      if (startedAt === null) {
+        startedAt = performance.now();
+      }
+      sprayFrames++;
+      const activeNozzle = nozzleRef.current;
+      const result = sim.applySpraySegment(x0, y0, x1, y1, activeNozzle);
+
+      if (result.grimeRemoved > 0) {
+        productiveFrames++;
+      }
+
+      const intensity = Math.min(1, result.grimeRemoved / 2500);
+      audioRef.current?.setSprayState(true, activeNozzle, intensity);
+      spawnSprayParticles(x1, y1, activeNozzle, result.grimeRemoved);
+
+      if (result.heavyBreakthrough) {
+        audioRef.current?.playBreakthrough();
+        if (!reducedMotionRef.current) {
+          shakeMag = Math.min(3.5, shakeMag + 1.8);
+        }
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          try {
+            navigator.vibrate(10);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      // Check milestone chimes (25%, 50%, 75%, 90%)
+      for (let i = lastMilestoneIdx + 1; i < MILESTONES.length; i++) {
+        if (result.percentClean >= MILESTONES[i]!) {
+          lastMilestoneIdx = i;
+          audioRef.current?.playMilestone(i);
+        }
+      }
+
+      const now = performance.now();
+      const elapsedSeconds = startedAt ? Math.max(1, Math.round((now - startedAt) / 1000)) : 0;
+
+      if (result.percentClean >= 99.0) {
+        completed = true;
+        completeAnimStart = now;
+        sim.clearAllRemaining();
+        pointerActive = false;
+        audioRef.current?.setSprayState(false, activeNozzle, 0);
+        audioRef.current?.playJobComplete();
+        spawnCompletionSparkles();
+
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          try {
+            navigator.vibrate([20, 40, 35]);
+          } catch {
+            // ignore
+          }
+        }
+
+        const efficiency =
+          sprayFrames > 0
+            ? Math.min(100, Math.max(45, Math.round((productiveFrames / sprayFrames) * 100)))
+            : 95;
+
+        onProgressRef.current(100, elapsedSeconds);
+        onCompleteRef.current({ elapsedSeconds, efficiency });
+        return;
+      }
+
+      if (now - lastProgressReportAt > 80) {
+        lastProgressReportAt = now;
+        onProgressRef.current(result.percentClean, elapsedSeconds);
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (completed) return;
+      e.preventDefault();
+      canvas.setPointerCapture(e.pointerId);
+      const pt = toSurfaceCoords(e.clientX, e.clientY);
+      hasInteracted = true;
+      pointerActive = true;
+      pointerX = pt.x;
+      pointerY = pt.y;
+      prevX = pt.x;
+      prevY = pt.y;
+      applyAtSegment(pt.x, pt.y, pt.x, pt.y);
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!pointerActive || completed) return;
+      e.preventDefault();
+      const pt = toSurfaceCoords(e.clientX, e.clientY);
+      prevX = pointerX;
+      prevY = pointerY;
+      pointerX = pt.x;
+      pointerY = pt.y;
+      applyAtSegment(prevX, prevY, pointerX, pointerY);
+    };
+
+    const endPointer = (e: PointerEvent) => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      try {
+        canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      audioRef.current?.setSprayState(false, nozzleRef.current, 0);
+    };
+
+    canvas.addEventListener("pointerdown", handlePointerDown);
+    canvas.addEventListener("pointermove", handlePointerMove);
+    canvas.addEventListener("pointerup", endPointer);
+    canvas.addEventListener("pointercancel", endPointer);
+
+    let rafId = 0;
+
+    const renderFrame = (now: number) => {
+      // Continuous hold spraying even when finger pauses on a thick patch
+      if (pointerActive && !completed) {
+        applyAtSegment(pointerX, pointerY, pointerX, pointerY);
+      }
+
+      ctx.save();
+      ctx.clearRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+
+      if (shakeMag > 0.1 && !reducedMotionRef.current) {
+        const sx = (Math.random() - 0.5) * shakeMag * 2;
+        const sy = (Math.random() - 0.5) * shakeMag * 2;
+        ctx.translate(sx, sy);
+        shakeMag *= 0.82;
+      } else {
+        shakeMag = 0;
+      }
+
+      // 1. Clean artwork underneath
+      ctx.drawImage(cleanCanvas, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+
+      // 2. Grime layer on top
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(sim.canvas, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+
+      // 3. Spot Grime color-independent target rings
+      if (now < spotterUntilRef.current && hotspotsRef.current.length > 0 && !completed) {
+        const remainingFrac = (spotterUntilRef.current - now) / 3600;
+        const pulse = reducedMotionRef.current ? 1 : 0.88 + Math.sin(now * 0.012) * 0.14;
+        const alpha = Math.min(1, remainingFrac * 2.2);
+
+        ctx.save();
+        for (const spot of hotspotsRef.current) {
+          const r = (spot.heavy ? 24 : 18) * pulse;
+          ctx.strokeStyle = `rgba(15, 23, 42, ${alpha * 0.85})`;
+          ctx.lineWidth = 5;
+          ctx.setLineDash(spot.heavy ? [] : [6, 4]);
+          ctx.beginPath();
+          ctx.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(250, 204, 21, ${alpha})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(spot.x, spot.y, r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Crosshair center tick (readable without color)
+          ctx.setLineDash([]);
+          ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(spot.x - 5, spot.y);
+          ctx.lineTo(spot.x + 5, spot.y);
+          ctx.moveTo(spot.x, spot.y - 5);
+          ctx.lineTo(spot.x, spot.y + 5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4. Diegetic first-touch ripple cue before first press
+      if (!hasInteracted && !completed) {
+        const cx = SURFACE_WIDTH * 0.5;
+        const cy = SURFACE_HEIGHT * 0.56;
+        const t = reducedMotionRef.current ? 0.5 : (now % 1800) / 1800;
+        const ringR = 18 + t * 34;
+
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - t) * 0.9})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Compact pill prompt
+        ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+        const pillW = 196;
+        const pillH = 38;
+        ctx.beginPath();
+        ctx.roundRect(cx - pillW / 2, cy - pillH / 2, pillW, pillH, 19);
+        ctx.fill();
+        ctx.strokeStyle = "#38BDF8";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "700 13px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Press & drag to spray", cx, cy + 0.5);
+        ctx.restore();
+      }
+
+      // 5. Active water spray beam & nozzle tip
+      if (pointerActive && !completed) {
+        const activeNozzle = nozzleRef.current;
+        const originX = SURFACE_WIDTH * 0.5 + (pointerX - SURFACE_WIDTH * 0.5) * 0.25;
+        const originY = SURFACE_HEIGHT + 34;
+
+        ctx.save();
+        // Water spray cone from wand toward pointer
+        const spread = activeNozzle === "fan" ? 50 : 14;
+        const grad = ctx.createLinearGradient(originX, originY, pointerX, pointerY);
+        grad.addColorStop(0, "rgba(14, 165, 233, 0.7)");
+        grad.addColorStop(0.6, "rgba(186, 230, 253, 0.55)");
+        grad.addColorStop(1, "rgba(255, 255, 255, 0.85)");
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(originX - 5, originY);
+        ctx.lineTo(originX + 5, originY);
+        ctx.lineTo(pointerX + spread * 0.5, pointerY);
+        ctx.lineTo(pointerX - spread * 0.5, pointerY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Impact foam halo at touch point
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.lineWidth = activeNozzle === "narrow" ? 3 : 2.5;
+        ctx.beginPath();
+        if (activeNozzle === "fan") {
+          ctx.ellipse(pointerX, pointerY, 48, 22, 0, 0, Math.PI * 2);
+        } else {
+          ctx.arc(pointerX, pointerY, 17, 0, Math.PI * 2);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(224, 242, 254, 0.4)";
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 6. Particles (water mist, grime flecks, completion sparkles)
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i]!;
+        p.life++;
+        if (p.life >= p.maxLife) {
+          particles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx;
+        p.y += p.vy;
+        if (!p.isSparkle) {
+          p.vy += 0.14;
+        }
+        const alpha = 1 - p.life / p.maxLife;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        if (p.isSparkle) {
+          ctx.translate(p.x, p.y);
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size);
+          ctx.lineTo(p.size * 0.3, -p.size * 0.3);
+          ctx.lineTo(p.size, 0);
+          ctx.lineTo(p.size * 0.3, p.size * 0.3);
+          ctx.lineTo(0, p.size);
+          ctx.lineTo(-p.size * 0.3, p.size * 0.3);
+          ctx.lineTo(-p.size, 0);
+          ctx.lineTo(-p.size * 0.3, -p.size * 0.3);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 7. Completion sunlight sheen sweep
+      if (completed && !reducedMotionRef.current) {
+        const dt = (now - completeAnimStart) / 900;
+        if (dt >= 0 && dt <= 1) {
+          const sweepX = -120 + dt * (SURFACE_WIDTH + 240);
+          const sheenGrad = ctx.createLinearGradient(sweepX - 50, 0, sweepX + 50, SURFACE_HEIGHT);
+          sheenGrad.addColorStop(0, "rgba(255,255,255,0)");
+          sheenGrad.addColorStop(0.5, "rgba(255,255,255,0.45)");
+          sheenGrad.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.fillStyle = sheenGrad;
+          ctx.fillRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+        }
+      }
+
+      ctx.restore();
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      canvas.removeEventListener("pointerdown", handlePointerDown);
+      canvas.removeEventListener("pointermove", handlePointerMove);
+      canvas.removeEventListener("pointerup", endPointer);
+      canvas.removeEventListener("pointercancel", endPointer);
+      const engine = audioRef.current;
+      engine?.setSprayState(false, nozzleRef.current, 0);
+    };
+  }, [job, resetKey, audioRef]);
+
+  return (
+    <div className="relative flex h-full w-full items-center justify-center">
+      <canvas
+        ref={canvasRef}
+        width={SURFACE_WIDTH}
+        height={SURFACE_HEIGHT}
+        aria-label={`Powerwashing surface for ${job.title}. Drag across the surface to spray away grime.`}
+        className={`max-h-full max-w-full aspect-[3/4] touch-none select-none rounded-2xl border-2 shadow-lg transition-shadow ${
+          isCompleted
+            ? "border-emerald-400 shadow-emerald-500/20"
+            : "border-slate-300 shadow-slate-900/15"
+        }`}
+        style={{ width: "auto", height: "100%" }}
+      />
+    </div>
+  );
+}
