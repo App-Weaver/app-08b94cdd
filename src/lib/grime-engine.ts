@@ -133,12 +133,12 @@ export class GrimeSimulation {
     const gx1 = surfX1 * scaleX;
     const gy1 = surfY1 * scaleY;
 
-    const radiusX = nozzle === "fan" ? 26 : 9.5;
-    const radiusY = nozzle === "fan" ? 13 : 9.5;
+    const radiusX = nozzle === "fan" ? 16 : 6;
+    const radiusY = nozzle === "fan" ? 8 : 6;
     const maxR = Math.max(radiusX, radiusY);
 
     const dist = Math.hypot(gx1 - gx0, gy1 - gy0);
-    const stepSize = nozzle === "fan" ? 4.5 : 2.5;
+    const stepSize = nozzle === "fan" ? 3 : 1.8;
     const steps = Math.max(1, Math.ceil(dist / stepSize));
 
     let minX = GRIME_W;

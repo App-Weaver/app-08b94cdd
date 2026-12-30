@@ -282,13 +282,13 @@ export function Wash3DCanvas({
       h: number,
       activeNozzle: NozzleType,
     ): { grimeRemoved: number; heavyBreakthrough: boolean; hit: boolean } => {
-      // Fan nozzle casts 3 slightly offset rays for genuine wide multi-part coverage
+      // Fan nozzle casts 3 tightly offset rays for controlled wide coverage
       const offsets =
         activeNozzle === "fan"
           ? [
               [0, 0],
-              [-14, 0],
-              [14, 0],
+              [-7, 0],
+              [7, 0],
             ]
           : [[0, 0]];
 
@@ -324,8 +324,8 @@ export function Wash3DCanvas({
       const activeNozzle = nozzleRef.current;
 
       const dist = Math.hypot(x1 - x0, y1 - y0);
-      const stepPx = activeNozzle === "fan" ? 12 : 7;
-      const steps = Math.min(8, Math.max(1, Math.ceil(dist / stepPx)));
+      const stepPx = activeNozzle === "fan" ? 8 : 5;
+      const steps = Math.min(10, Math.max(1, Math.ceil(dist / stepPx)));
 
       let grimeRemoved = 0;
       let heavyBreakthrough = false;
@@ -663,7 +663,7 @@ export function Wash3DCanvas({
         const activeNozzle = nozzleRef.current;
         const originX = w * 0.5 + (sprayScreenX - w * 0.5) * 0.25;
         const originY = h + 28;
-        const spread = activeNozzle === "fan" ? 42 : 12;
+        const spread = activeNozzle === "fan" ? 26 : 8;
 
         overlayCtx.save();
         const grad = overlayCtx.createLinearGradient(originX, originY, sprayScreenX, sprayScreenY);
@@ -686,9 +686,9 @@ export function Wash3DCanvas({
         overlayCtx.lineWidth = activeNozzle === "narrow" ? 2.8 : 2.2;
         overlayCtx.beginPath();
         if (activeNozzle === "fan") {
-          overlayCtx.ellipse(sprayScreenX, sprayScreenY, 32, 16, 0, 0, Math.PI * 2);
+          overlayCtx.ellipse(sprayScreenX, sprayScreenY, 20, 10, 0, 0, Math.PI * 2);
         } else {
-          overlayCtx.arc(sprayScreenX, sprayScreenY, 13, 0, Math.PI * 2);
+          overlayCtx.arc(sprayScreenX, sprayScreenY, 8.5, 0, Math.PI * 2);
         }
         overlayCtx.stroke();
         overlayCtx.restore();

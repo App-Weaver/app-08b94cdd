@@ -113,7 +113,7 @@ export class Item3DSimulation {
       pixelRatioCap: 1.75,
       cleanTargetPercent: 96.5,
     };
-    this.cleanTargetPercent = fidelity.cleanTargetPercent;
+    this.cleanTargetPercent = Math.min(95.8, fidelity.cleanTargetPercent);
 
     const subject: ItemSubject = job.itemSubject ?? "hydrant";
     this.buildSubject(subject, fidelity.grimeResolution, fidelity.geometrySegments);
@@ -1767,9 +1767,9 @@ export class Item3DSimulation {
     const cx = Math.max(0, Math.min(res - 1, u * res));
     const cy = Math.max(0, Math.min(res - 1, (1 - v) * res));
 
-    // Slightly generous UV brush radius so edges and tight seams clean smoothly
-    const baseRadius = nozzle === "fan" ? res * 0.19 : res * 0.085;
-    const radius = Math.max(3.0, baseRadius / Math.sqrt(part.areaWeight));
+    // Focused UV brush radius for deliberate, satisfying multi-pass washing
+    const baseRadius = nozzle === "fan" ? res * 0.115 : res * 0.055;
+    const radius = Math.max(2.2, baseRadius / Math.sqrt(part.areaWeight));
     const r2 = radius * radius;
 
     const yStart = Math.max(0, Math.floor(cy - radius));

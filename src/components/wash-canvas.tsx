@@ -400,7 +400,7 @@ export function WashCanvas({
 
         ctx.save();
         // Water spray cone from wand toward pointer
-        const spread = activeNozzle === "fan" ? 50 : 14;
+        const spread = activeNozzle === "fan" ? 32 : 9;
         const grad = ctx.createLinearGradient(originX, originY, pointerX, pointerY);
         grad.addColorStop(0, "rgba(14, 165, 233, 0.7)");
         grad.addColorStop(0.6, "rgba(186, 230, 253, 0.55)");
@@ -420,9 +420,9 @@ export function WashCanvas({
         ctx.lineWidth = activeNozzle === "narrow" ? 3 : 2.5;
         ctx.beginPath();
         if (activeNozzle === "fan") {
-          ctx.ellipse(pointerX, pointerY, 48, 22, 0, 0, Math.PI * 2);
+          ctx.ellipse(pointerX, pointerY, 30, 14, 0, 0, Math.PI * 2);
         } else {
-          ctx.arc(pointerX, pointerY, 17, 0, Math.PI * 2);
+          ctx.arc(pointerX, pointerY, 11, 0, Math.PI * 2);
         }
         ctx.stroke();
 
