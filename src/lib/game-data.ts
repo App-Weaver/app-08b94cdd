@@ -12,7 +12,16 @@ export type SurfaceTheme =
   | "greenhouse"
   | "carousel";
 
-export type ItemSubject = "hydrant" | "scooter" | "tractor" | "statue";
+export type ItemSubject =
+  | "hydrant"
+  | "mailbox"
+  | "scooter"
+  | "camper"
+  | "arcade"
+  | "tractor"
+  | "rocket"
+  | "statue"
+  | "lighthouse";
 
 export type ItemCategory = "Everyday Object" | "Vehicle" | "Statue & Monument";
 
@@ -23,7 +32,7 @@ export interface ItemFidelityConfig {
   geometrySegments: number;
   /** Cap devicePixelRatio to keep frame rate smooth on mid-range phones */
   pixelRatioCap: number;
-  /** Completion threshold percentage (0-100) across all sides */
+  /** Raw visible-texel threshold (0-100) that completes the item */
   cleanTargetPercent: number;
 }
 
@@ -108,7 +117,7 @@ export const STORY_JOBS: JobDefinition[] = [
       grimeResolution: 56,
       geometrySegments: 20,
       pixelRatioCap: 1.75,
-      cleanTargetPercent: 98.0,
+      cleanTargetPercent: 96.5,
     },
     grimeLabel: "Road Splash & Rust",
     grimeColor: [112, 92, 74],
@@ -121,8 +130,34 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 1553,
   },
   {
-    id: "diner",
+    id: "mailbox",
     index: 2,
+    jobType: "item",
+    title: "Blue Corner Mailbox",
+    client: "Postmaster Kim",
+    location: "Main & Oak Corner",
+    theme: "patio",
+    itemSubject: "mailbox",
+    itemCategory: "Everyday Object",
+    itemFidelity: {
+      grimeResolution: 52,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Tree Sap & Dust",
+    grimeColor: [104, 98, 80],
+    heavyGrimeColor: [64, 58, 42],
+    accentColor: "#2563EB",
+    brief: "Maple sap and street dust dulled our classic royal-blue postbox. Wash the arched top, chute flap, and all four legs!",
+    completionQuote: "Crisp postal blue and shiny brass! Even the mail carriers are smiling on their morning route.",
+    difficulty: "Light",
+    heavyRatio: 0.26,
+    seed: 1811,
+  },
+  {
+    id: "diner",
+    index: 3,
     jobType: "wall",
     title: "Retro Diner Sign",
     client: "Sal",
@@ -140,7 +175,7 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "scooter",
-    index: 3,
+    index: 4,
     jobType: "item",
     title: "Sal's Delivery Scooter",
     client: "Sal",
@@ -152,7 +187,7 @@ export const STORY_JOBS: JobDefinition[] = [
       grimeResolution: 56,
       geometrySegments: 18,
       pixelRatioCap: 1.75,
-      cleanTargetPercent: 97.5,
+      cleanTargetPercent: 96.0,
     },
     grimeLabel: "Rain Mud & Exhaust",
     grimeColor: [104, 94, 82],
@@ -165,8 +200,34 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 2647,
   },
   {
+    id: "camper",
+    index: 5,
+    jobType: "item",
+    title: "Retro Surf Camper Van",
+    client: "Kai & Sunny",
+    location: "Boardwalk Lot B",
+    theme: "bench",
+    itemSubject: "camper",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 52,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.0,
+    },
+    grimeLabel: "Beach Sand & Salt",
+    grimeColor: [116, 104, 84],
+    heavyGrimeColor: [70, 58, 44],
+    accentColor: "#F97316",
+    brief: "A week of coastal road trips coated our coral camper van and rooftop surfboard in salt crust. Make it gleam!",
+    completionQuote: "Whoa, that coral-and-cream two-tone is glowing! Ready for the next sunset surf run!",
+    difficulty: "Medium",
+    heavyRatio: 0.32,
+    seed: 2917,
+  },
+  {
     id: "bench",
-    index: 4,
+    index: 6,
     jobType: "wall",
     title: "Harbor Pier Deck",
     client: "Capt. Okafor",
@@ -183,8 +244,34 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 3157,
   },
   {
+    id: "arcade",
+    index: 7,
+    jobType: "item",
+    title: "Starlight Arcade Cabinet",
+    client: "Devon",
+    location: "Pixel Palace",
+    theme: "skate",
+    itemSubject: "arcade",
+    itemCategory: "Everyday Object",
+    itemFidelity: {
+      grimeResolution: 52,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Attic Dust & Soda",
+    grimeColor: [94, 86, 96],
+    heavyGrimeColor: [52, 44, 58],
+    accentColor: "#7C3AED",
+    brief: "We rescued this vintage arcade cabinet from storage! Spin it around to clean the side art, joystick deck, and marquee.",
+    completionQuote: "High score on restoration! The neon purple cabinet looks straight out of 1986.",
+    difficulty: "Medium",
+    heavyRatio: 0.35,
+    seed: 3671,
+  },
+  {
     id: "skate",
-    index: 5,
+    index: 8,
     jobType: "wall",
     title: "Sunnybrook Ramp",
     client: "Mina & Crew",
@@ -202,7 +289,7 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "tractor",
-    index: 6,
+    index: 9,
     jobType: "item",
     title: "Vintage Park Tractor",
     client: "Ranger Boone",
@@ -214,7 +301,7 @@ export const STORY_JOBS: JobDefinition[] = [
       grimeResolution: 52,
       geometrySegments: 16,
       pixelRatioCap: 1.5,
-      cleanTargetPercent: 97.5,
+      cleanTargetPercent: 96.0,
     },
     grimeLabel: "Field Clay & Grease",
     grimeColor: [106, 86, 62],
@@ -228,7 +315,7 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "bakery",
-    index: 7,
+    index: 10,
     jobType: "wall",
     title: "Brick Bakery Wall",
     client: "Chef Henri",
@@ -245,8 +332,34 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 5303,
   },
   {
+    id: "rocket",
+    index: 11,
+    jobType: "item",
+    title: "Playground Space Rocket",
+    client: "Coach Rivera",
+    location: "Cosmos Park",
+    theme: "clock",
+    itemSubject: "rocket",
+    itemCategory: "Statue & Monument",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Weather Soot & Rust",
+    grimeColor: [98, 92, 86],
+    heavyGrimeColor: [56, 48, 44],
+    accentColor: "#E11D48",
+    brief: "Our retro silver-and-crimson park rocket has weathered decades of storms. Blast every fin, porthole, and the launch pad!",
+    completionQuote: "3, 2, 1—spotless! The kids are going to lose their minds seeing it shine like real chrome.",
+    difficulty: "Heavy",
+    heavyRatio: 0.44,
+    seed: 5897,
+  },
+  {
     id: "clock",
-    index: 8,
+    index: 12,
     jobType: "wall",
     title: "Clocktower Mosaic",
     client: "Mayor Lin",
@@ -264,7 +377,7 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "statue",
-    index: 9,
+    index: 13,
     jobType: "item",
     title: "Centennial Owl Statue",
     client: "Mayor Lin",
@@ -276,7 +389,7 @@ export const STORY_JOBS: JobDefinition[] = [
       grimeResolution: 56,
       geometrySegments: 18,
       pixelRatioCap: 1.75,
-      cleanTargetPercent: 98.0,
+      cleanTargetPercent: 96.5,
     },
     grimeLabel: "Patina Moss & Soot",
     grimeColor: [90, 98, 84],
@@ -290,7 +403,7 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "greenhouse",
-    index: 10,
+    index: 14,
     jobType: "wall",
     title: "Botanical Skylight",
     client: "Dr. Patel",
@@ -307,8 +420,34 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 7523,
   },
   {
+    id: "lighthouse",
+    index: 15,
+    jobType: "item",
+    title: "Harbor Mini Lighthouse",
+    client: "Capt. Okafor",
+    location: "Breakwater Point",
+    theme: "bench",
+    itemSubject: "lighthouse",
+    itemCategory: "Statue & Monument",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 20,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.5,
+    },
+    grimeLabel: "Sea Spray & Barnacles",
+    grimeColor: [86, 98, 92],
+    heavyGrimeColor: [44, 58, 52],
+    accentColor: "#DC2626",
+    brief: "Sea spray coated our iconic breakwater lighthouse tower in thick green algae. Spin all the way around to restore the red-and-white stripes!",
+    completionQuote: "You can spot those crisp crimson stripes from five miles out at sea! Finest wash on the coast.",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.52,
+    seed: 8111,
+  },
+  {
     id: "carousel",
-    index: 11,
+    index: 16,
     jobType: "wall",
     title: "Grand Carousel Deck",
     client: "Clara Vance",
@@ -344,9 +483,14 @@ const DAILY_ITEM_SUBJECTS: Array<{
   accent: string;
 }> = [
   { subject: "hydrant", category: "Everyday Object", title: "Market Corner Hydrant", accent: "#DC2626" },
+  { subject: "mailbox", category: "Everyday Object", title: "Station Square Mailbox", accent: "#2563EB" },
   { subject: "scooter", category: "Vehicle", title: "Bistro Express Scooter", accent: "#0D9488" },
+  { subject: "camper", category: "Vehicle", title: "Coastal Surf Camper", accent: "#F97316" },
+  { subject: "arcade", category: "Everyday Object", title: "Retro Starlight Cabinet", accent: "#7C3AED" },
   { subject: "tractor", category: "Vehicle", title: "Orchard Utility Tractor", accent: "#CA8A04" },
+  { subject: "rocket", category: "Statue & Monument", title: "Cosmos Park Rocket", accent: "#E11D48" },
   { subject: "statue", category: "Statue & Monument", title: "Library Owl Monument", accent: "#0F766E" },
+  { subject: "lighthouse", category: "Statue & Monument", title: "Bayview Mini Lighthouse", accent: "#DC2626" },
 ];
 
 const DAILY_TITLES = [
@@ -394,7 +538,7 @@ export function mulberry32(seed: number): () => number {
 export function createDailyJob(dateKey: string): JobDefinition {
   const seed = hashString(`jetwash-daily-${dateKey}`);
   const rng = mulberry32(seed);
-  const isItemDay = rng() < 0.45;
+  const isItemDay = rng() < 0.72;
   const client = DAILY_CLIENTS[Math.floor(rng() * DAILY_CLIENTS.length)] ?? "Town Resident";
   const heavyRatio = 0.28 + rng() * 0.24;
 
@@ -414,7 +558,7 @@ export function createDailyJob(dateKey: string): JobDefinition {
         grimeResolution: 52,
         geometrySegments: 18,
         pixelRatioCap: 1.75,
-        cleanTargetPercent: 97.5,
+        cleanTargetPercent: 96.0,
       },
       grimeLabel: "Daily 360° Grime",
       grimeColor: [104, 94, 80],

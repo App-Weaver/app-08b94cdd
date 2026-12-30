@@ -376,7 +376,7 @@ export function Wash3DCanvas({
       const now = performance.now();
       const elapsedSeconds = startedAt ? Math.max(1, Math.round((now - startedAt) / 1000)) : 0;
 
-      if (percentClean >= sim.cleanTargetPercent) {
+      if (sim.isComplete()) {
         completed = true;
         sim.clearAllRemaining();
         sprayingPointerId = null;

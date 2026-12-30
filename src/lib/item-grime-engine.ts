@@ -18,10 +18,12 @@ export interface WashablePart {
   wrapU: boolean;
   cleanRgb: [number, number, number];
   grime: Uint8Array;
+  reachable: Uint8Array;
   noise: Uint8Array;
   initialGrimeSum: number;
   remainingGrimeSum: number;
   areaWeight: number;
+  surfaceArea: number;
 }
 
 export interface ItemSprayResult {
@@ -37,7 +39,6 @@ export interface ItemSprayResult {
 function applyAtlasBoxUVs(geo: THREE.BoxGeometry): THREE.BoxGeometry {
   const uv = geo.attributes.uv;
   if (!uv) return geo;
-  // BoxGeometry has 6 faces * 4 vertices = 24 vertices
   for (let face = 0; face < 6; face++) {
     const col = face % 3;
     const row = Math.floor(face / 3);
@@ -110,12 +111,16 @@ export class Item3DSimulation {
       grimeResolution: 52,
       geometrySegments: 18,
       pixelRatioCap: 1.75,
-      cleanTargetPercent: 98.0,
+      cleanTargetPercent: 96.5,
     };
     this.cleanTargetPercent = fidelity.cleanTargetPercent;
 
     const subject: ItemSubject = job.itemSubject ?? "hydrant";
     this.buildSubject(subject, fidelity.grimeResolution, fidelity.geometrySegments);
+
+    // Cull unmapped UV corners/gutters and interior occluded faces buried inside
+    // adjacent meshes so 100% of counted grime is truly visible and sprayable.
+    this.pruneUnreachableGrime();
 
     if (snapshot) {
       this.restoreSnapshot(snapshot);
@@ -157,9 +162,9 @@ export class Item3DSimulation {
     const imageData = ctx.createImageData(res, res);
     const totalCells = res * res;
     const grime = new Uint8Array(totalCells);
+    const reachable = new Uint8Array(totalCells);
     const noise = new Uint8Array(totalCells);
 
-    // Seed unique per-part grime layout across all sides
     let partHash = this.job.seed;
     for (let i = 0; i < id.length; i++) {
       partHash = (Math.imul(partHash, 31) + id.charCodeAt(i)) >>> 0;
@@ -177,7 +182,6 @@ export class Item3DSimulation {
       });
     }
 
-    let sum = 0;
     for (let y = 0; y < res; y++) {
       for (let x = 0; x < res; x++) {
         const idx = y * res + x;
@@ -197,9 +201,7 @@ export class Item3DSimulation {
           }
         }
 
-        const clamped = Math.max(58, Math.min(255, Math.round(val)));
-        grime[idx] = clamped;
-        sum += clamped;
+        grime[idx] = Math.max(58, Math.min(255, Math.round(val)));
       }
     }
 
@@ -233,20 +235,203 @@ export class Item3DSimulation {
       wrapU,
       cleanRgb: hexToRgb(cleanHex),
       grime,
+      reachable,
       noise,
-      initialGrimeSum: sum,
-      remainingGrimeSum: sum,
+      initialGrimeSum: 0,
+      remainingGrimeSum: 0,
       areaWeight,
+      surfaceArea: 1,
     };
 
-    this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
     this.parts.push(part);
     this.washableMeshes.push(mesh);
     this.root.add(mesh);
-    this.totalInitialGrime += sum;
-    this.totalRemainingGrime += sum;
 
     return mesh;
+  }
+
+  /**
+   * Computes exact visible UV coverage per part at the texel level so that
+   * unmapped UV corners/gutters AND any portion of a triangle buried inside
+   * an adjacent part (like nozzle bases inside a hydrant barrel) never hold
+   * unreachable grime.
+   */
+  private pruneUnreachableGrime(): void {
+    this.root.updateMatrixWorld(true);
+    const raycaster = new THREE.Raycaster();
+    const vA = new THREE.Vector3();
+    const vB = new THREE.Vector3();
+    const vC = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    const texelPos = new THREE.Vector3();
+    const testDir = new THREE.Vector3();
+    const rayOrigin = new THREE.Vector3();
+
+    const probeDist = 6.0;
+
+    // Precompute world-space bounding boxes for fast occlusion pre-filtering
+    const partBoxes = this.parts.map((p) => {
+      const box = new THREE.Box3().setFromObject(p.mesh);
+      box.expandByScalar(0.03);
+      return box;
+    });
+
+    const isPointVisible = (
+      pt: THREE.Vector3,
+      n: THREE.Vector3,
+      candidates: THREE.Mesh[],
+    ): boolean => {
+      if (candidates.length === 0) return true;
+      rayOrigin.copy(pt).addScaledVector(n, probeDist);
+      testDir.copy(n).negate();
+      raycaster.set(rayOrigin, testDir);
+      const hits = raycaster.intersectObjects(candidates, false);
+      const first = hits[0];
+      return !first || first.distance >= probeDist - 0.04;
+    };
+
+    const centroid = new THREE.Vector3();
+
+    this.totalInitialGrime = 0;
+    this.totalRemainingGrime = 0;
+
+    for (let pIdx = 0; pIdx < this.parts.length; pIdx++) {
+      const part = this.parts[pIdx]!;
+      const geo = part.mesh.geometry;
+      const posAttr = geo.attributes.position;
+      const uvAttr = geo.attributes.uv;
+      if (!posAttr || !uvAttr) continue;
+
+      const otherMeshes = this.washableMeshes.filter((_, idx) => idx !== pIdx);
+      const otherBoxes = partBoxes.filter((_, idx) => idx !== pIdx);
+
+      const index = geo.index;
+      const triCount = index ? index.count / 3 : posAttr.count / 3;
+      const matWorld = part.mesh.matrixWorld;
+      const res = part.res;
+      const triBox = new THREE.Box3();
+      let visibleArea = 0;
+
+      for (let t = 0; t < triCount; t++) {
+        const i0 = index ? index.getX(t * 3) : t * 3;
+        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+
+        vA.fromBufferAttribute(posAttr, i0).applyMatrix4(matWorld);
+        vB.fromBufferAttribute(posAttr, i1).applyMatrix4(matWorld);
+        vC.fromBufferAttribute(posAttr, i2).applyMatrix4(matWorld);
+
+        e1.subVectors(vB, vA);
+        e2.subVectors(vC, vA);
+        normal.crossVectors(e1, e2);
+        const len = normal.length();
+        if (len < 1e-7) continue;
+        const triArea = len * 0.5;
+        normal.divideScalar(len);
+
+        centroid.copy(vA).add(vB).add(vC).multiplyScalar(1 / 3);
+
+        // Check if any other mesh overlaps this triangle's AABB OR shadows its centroid
+        triBox.makeEmpty().expandByPoint(vA).expandByPoint(vB).expandByPoint(vC);
+        const nearbyOthers: THREE.Mesh[] = [];
+        for (let o = 0; o < otherMeshes.length; o++) {
+          if (triBox.intersectsBox(otherBoxes[o]!)) {
+            nearbyOthers.push(otherMeshes[o]!);
+          }
+        }
+        const centroidVisible = isPointVisible(centroid, normal, otherMeshes);
+
+        const x0 = uvAttr.getX(i0) * res;
+        const y0 = (1 - uvAttr.getY(i0)) * res;
+        const x1 = uvAttr.getX(i1) * res;
+        const y1 = (1 - uvAttr.getY(i1)) * res;
+        const x2 = uvAttr.getX(i2) * res;
+        const y2 = (1 - uvAttr.getY(i2)) * res;
+
+        const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+        const maxX = Math.min(res - 1, Math.ceil(Math.max(x0, x1, x2)));
+        const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+        const maxY = Math.min(res - 1, Math.ceil(Math.max(y0, y1, y2)));
+
+        const area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+        if (Math.abs(area) < 1e-6) continue;
+        const invArea = 1 / area;
+
+        // Fast path: clearly visible and not intersecting any other part's AABB
+        if (nearbyOthers.length === 0 && centroidVisible) {
+          visibleArea += triArea;
+          for (let y = minY; y <= maxY; y++) {
+            const py = y + 0.5;
+            const row = y * res;
+            for (let x = minX; x <= maxX; x++) {
+              if (part.reachable[row + x] === 1) continue;
+              const px = x + 0.5;
+              const w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * invArea;
+              const w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * invArea;
+              const w2 = 1 - w0 - w1;
+              if (w0 >= -0.015 && w1 >= -0.015 && w2 >= -0.015) {
+                part.reachable[row + x] = 1;
+              }
+            }
+          }
+          continue;
+        }
+
+        // Occluded or straddling triangle: test visibility at 2x2 texel blocks
+        const testMeshes = centroidVisible ? nearbyOthers : otherMeshes;
+        let testedBlocks = 0;
+        let visibleBlocks = 0;
+        for (let y = minY; y <= maxY; y += 2) {
+          const py = y + 0.5;
+          for (let x = minX; x <= maxX; x += 2) {
+            const px = x + 0.5;
+            const w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * invArea;
+            const w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * invArea;
+            const w2 = 1 - w0 - w1;
+            if (w0 < -0.05 || w1 < -0.05 || w2 < -0.05) continue;
+
+            testedBlocks++;
+            texelPos
+              .set(0, 0, 0)
+              .addScaledVector(vA, w0)
+              .addScaledVector(vB, w1)
+              .addScaledVector(vC, w2);
+
+            if (isPointVisible(texelPos, normal, testMeshes)) {
+              visibleBlocks++;
+              for (let dy = 0; dy < 2 && y + dy <= maxY; dy++) {
+                const row = (y + dy) * res;
+                for (let dx = 0; dx < 2 && x + dx <= maxX; dx++) {
+                  part.reachable[row + x + dx] = 1;
+                }
+              }
+            }
+          }
+        }
+        if (testedBlocks > 0) {
+          visibleArea += triArea * (visibleBlocks / testedBlocks);
+        }
+      }
+
+      let sum = 0;
+      const total = res * res;
+      for (let i = 0; i < total; i++) {
+        if (part.reachable[i] === 0) {
+          part.grime[i] = 0;
+        } else {
+          sum += part.grime[i]!;
+        }
+      }
+
+      part.surfaceArea = Math.max(0.01, visibleArea);
+      part.initialGrimeSum = sum;
+      part.remainingGrimeSum = sum;
+      this.totalInitialGrime += sum;
+      this.totalRemainingGrime += sum;
+      this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
+    }
   }
 
   private buildSubject(subject: ItemSubject, res: number, seg: number): void {
@@ -254,14 +439,29 @@ export class Item3DSimulation {
       case "hydrant":
         this.buildHydrant(res, seg);
         break;
+      case "mailbox":
+        this.buildMailbox(res, seg);
+        break;
       case "scooter":
         this.buildScooter(res, seg);
+        break;
+      case "camper":
+        this.buildCamper(res, seg);
+        break;
+      case "arcade":
+        this.buildArcade(res, seg);
         break;
       case "tractor":
         this.buildTractor(res, seg);
         break;
+      case "rocket":
+        this.buildRocket(res, seg);
+        break;
       case "statue":
         this.buildStatue(res, seg);
+        break;
+      case "lighthouse":
+        this.buildLighthouse(res, seg);
         break;
     }
   }
@@ -269,7 +469,6 @@ export class Item3DSimulation {
   private buildHydrant(res: number, seg: number): void {
     const smallRes = Math.max(32, Math.round(res * 0.7));
 
-    // Cast-iron base pedestal
     this.addWashablePart({
       id: "base",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.92, 1.05, 0.34, seg)),
@@ -281,7 +480,6 @@ export class Item3DSimulation {
       position: [0, -1.18, 0],
     });
 
-    // Main crimson barrel
     this.addWashablePart({
       id: "barrel",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.62, 0.68, 1.75, seg)),
@@ -294,7 +492,6 @@ export class Item3DSimulation {
       position: [0, -0.14, 0],
     });
 
-    // Upper collar ring
     this.addWashablePart({
       id: "collar",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.76, 0.76, 0.22, seg)),
@@ -306,7 +503,6 @@ export class Item3DSimulation {
       position: [0, 0.78, 0],
     });
 
-    // Domed bonnet
     this.addWashablePart({
       id: "bonnet",
       geometry: new THREE.SphereGeometry(0.64, seg, Math.max(10, Math.round(seg * 0.65))),
@@ -318,7 +514,6 @@ export class Item3DSimulation {
       position: [0, 0.94, 0],
     });
 
-    // Brass top pentagon nut
     this.addWashablePart({
       id: "top_nut",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.2, 0.24, 0.26, 5)),
@@ -330,7 +525,6 @@ export class Item3DSimulation {
       position: [0, 1.62, 0],
     });
 
-    // Left brass side nozzle
     this.addWashablePart({
       id: "nozzle_left",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.25, 0.25, 0.56, seg)),
@@ -343,7 +537,6 @@ export class Item3DSimulation {
       rotation: [0, 0, Math.PI / 2],
     });
 
-    // Right brass side nozzle
     this.addWashablePart({
       id: "nozzle_right",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.25, 0.25, 0.56, seg)),
@@ -356,7 +549,6 @@ export class Item3DSimulation {
       rotation: [0, 0, Math.PI / 2],
     });
 
-    // Front steamer cap
     this.addWashablePart({
       id: "steamer_front",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.32, 0.34, 0.44, seg)),
@@ -370,10 +562,84 @@ export class Item3DSimulation {
     });
   }
 
+  private buildMailbox(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Main royal-blue postal box body
+    this.addWashablePart({
+      id: "box_body",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 1.38, 1.04)),
+      cleanHex: 0x1d4ed8,
+      res,
+      wrapU: false,
+      metalness: 0.28,
+      roughness: 0.32,
+      areaWeight: 1.4,
+      position: [0, 0.05, 0],
+    });
+
+    // Arched cylindrical roof
+    this.addWashablePart({
+      id: "roof_arch",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.52, 0.52, 1.18, seg)),
+      cleanHex: 0x2563eb,
+      res,
+      wrapU: true,
+      metalness: 0.28,
+      roughness: 0.3,
+      position: [0, 0.74, 0],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Front mail chute hood
+    this.addWashablePart({
+      id: "chute",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.92, 0.42, 0.34)),
+      cleanHex: 0x1e40af,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.32,
+      roughness: 0.34,
+      position: [0, 0.56, 0.62],
+      rotation: [-0.22, 0, 0],
+    });
+
+    // Crisp white & gold postal emblem plate
+    this.addWashablePart({
+      id: "emblem",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 0.32, 0.08)),
+      cleanHex: 0xf8fafc,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.15,
+      roughness: 0.3,
+      position: [0, -0.05, 0.54],
+    });
+
+    // Four sturdy steel corner legs
+    const legOffsets: Array<[string, number, number]> = [
+      ["leg_fl", -0.46, 0.38],
+      ["leg_fr", 0.46, 0.38],
+      ["leg_bl", -0.46, -0.38],
+      ["leg_br", 0.46, -0.38],
+    ];
+    for (const [id, lx, lz] of legOffsets) {
+      this.addWashablePart({
+        id,
+        geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.16, 0.64, 0.16)),
+        cleanHex: 0x1e3a8a,
+        res: smallRes,
+        wrapU: false,
+        metalness: 0.35,
+        roughness: 0.4,
+        position: [lx, -0.96, lz],
+      });
+    }
+  }
+
   private buildScooter(res: number, seg: number): void {
     const smallRes = Math.max(32, Math.round(res * 0.7));
 
-    // Floorboard chassis
     this.addWashablePart({
       id: "deck",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.74, 0.18, 1.55)),
@@ -385,7 +651,6 @@ export class Item3DSimulation {
       position: [0, -0.58, 0.05],
     });
 
-    // Front curved leg shield
     this.addWashablePart({
       id: "shield",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 1.15, 0.28)),
@@ -398,7 +663,6 @@ export class Item3DSimulation {
       rotation: [-0.18, 0, 0],
     });
 
-    // Rear engine cowl
     this.addWashablePart({
       id: "cowl",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.86, 0.72, 1.05)),
@@ -411,7 +675,6 @@ export class Item3DSimulation {
       position: [0, -0.24, -0.55],
     });
 
-    // Tan leather saddle
     this.addWashablePart({
       id: "seat",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.62, 0.24, 0.92)),
@@ -423,7 +686,6 @@ export class Item3DSimulation {
       position: [0, 0.22, -0.35],
     });
 
-    // Rear delivery box (Sal's Diner!)
     this.addWashablePart({
       id: "cargo",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 0.68, 0.68)),
@@ -435,7 +697,6 @@ export class Item3DSimulation {
       position: [0, 0.64, -0.96],
     });
 
-    // Handlebar & headlamp cowl
     this.addWashablePart({
       id: "headlamp",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.24, 0.24, 0.32, seg)),
@@ -460,7 +721,6 @@ export class Item3DSimulation {
       rotation: [0, 0, Math.PI / 2],
     });
 
-    // Front & rear wheels
     this.addWashablePart({
       id: "wheel_front",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.24, seg)),
@@ -486,10 +746,176 @@ export class Item3DSimulation {
     });
   }
 
+  private buildCamper(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Lower coral two-tone van body
+    this.addWashablePart({
+      id: "lower_body",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 0.68, 2.38)),
+      cleanHex: 0xf97316,
+      res,
+      wrapU: false,
+      metalness: 0.22,
+      roughness: 0.3,
+      areaWeight: 1.45,
+      position: [0, -0.34, 0],
+    });
+
+    // Upper cream cabin
+    this.addWashablePart({
+      id: "upper_cabin",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.12, 0.64, 2.24)),
+      cleanHex: 0xfffbeb,
+      res,
+      wrapU: false,
+      metalness: 0.18,
+      roughness: 0.32,
+      areaWeight: 1.35,
+      position: [0, 0.32, -0.02],
+    });
+
+    // Sky-blue windshield visor
+    this.addWashablePart({
+      id: "windshield",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.96, 0.4, 0.1)),
+      cleanHex: 0x38bdf8,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.5,
+      roughness: 0.18,
+      position: [0, 0.34, 1.1],
+    });
+
+    // Rooftop turquoise surfboard
+    this.addWashablePart({
+      id: "surfboard",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.56, 0.1, 1.92)),
+      cleanHex: 0x06b6d4,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.26,
+      position: [0, 0.78, -0.05],
+    });
+
+    // Chrome front bumper
+    this.addWashablePart({
+      id: "bumper_front",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.26, 0.18, 0.22)),
+      cleanHex: 0xe2e8f0,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.65,
+      roughness: 0.22,
+      position: [0, -0.64, 1.24],
+    });
+
+    // Four chunky camper wheels
+    const wheels: Array<[string, number, number]> = [
+      ["wheel_fl", -0.62, 0.74],
+      ["wheel_fr", 0.62, 0.74],
+      ["wheel_rl", -0.62, -0.76],
+      ["wheel_rr", 0.62, -0.76],
+    ];
+    for (const [id, wx, wz] of wheels) {
+      this.addWashablePart({
+        id,
+        geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.34, 0.34, 0.24, seg)),
+        cleanHex: 0x1e293b,
+        res: smallRes,
+        wrapU: true,
+        metalness: 0.18,
+        roughness: 0.6,
+        position: [wx, -0.74, wz],
+        rotation: [0, 0, Math.PI / 2],
+      });
+    }
+  }
+
+  private buildArcade(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Tall retro violet cabinet base
+    this.addWashablePart({
+      id: "cabinet_lower",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.16, 1.18, 1.02)),
+      cleanHex: 0x6d28d9,
+      res,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.36,
+      areaWeight: 1.4,
+      position: [0, -0.62, 0],
+    });
+
+    // Upper monitor housing
+    this.addWashablePart({
+      id: "cabinet_upper",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.16, 1.08, 0.88)),
+      cleanHex: 0x7c3aed,
+      res,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.36,
+      areaWeight: 1.3,
+      position: [0, 0.5, -0.07],
+    });
+
+    // Bright cyan CRT screen
+    this.addWashablePart({
+      id: "screen",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.88, 0.68, 0.12)),
+      cleanHex: 0x22d3ee,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.45,
+      roughness: 0.16,
+      position: [0, 0.48, 0.38],
+      rotation: [-0.15, 0, 0],
+    });
+
+    // Protruding control deck
+    this.addWashablePart({
+      id: "control_deck",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.16, 0.22, 0.56)),
+      cleanHex: 0xf43f5e,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.32,
+      position: [0, 0.02, 0.56],
+      rotation: [0.16, 0, 0],
+    });
+
+    // Illuminated amber marquee header
+    this.addWashablePart({
+      id: "marquee",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 0.34, 0.48)),
+      cleanHex: 0xfbbf24,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.25,
+      roughness: 0.25,
+      position: [0, 1.16, 0.16],
+    });
+
+    // Joystick knob
+    this.addWashablePart({
+      id: "joystick",
+      geometry: new THREE.SphereGeometry(0.14, seg, Math.max(8, Math.round(seg * 0.6))),
+      cleanHex: 0xfef08a,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.4,
+      roughness: 0.22,
+      position: [-0.26, 0.24, 0.68],
+    });
+  }
+
   private buildTractor(res: number, seg: number): void {
     const smallRes = Math.max(32, Math.round(res * 0.7));
 
-    // Main yellow engine hood
     this.addWashablePart({
       id: "hood",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.86, 0.78, 1.45)),
@@ -502,7 +928,6 @@ export class Item3DSimulation {
       position: [0, 0.08, 0.48],
     });
 
-    // Lower forest-green chassis
     this.addWashablePart({
       id: "chassis",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 0.42, 1.95)),
@@ -514,7 +939,6 @@ export class Item3DSimulation {
       position: [0, -0.45, 0.1],
     });
 
-    // Rear cab roof & cockpit block
     this.addWashablePart({
       id: "cab_body",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.06, 0.96, 0.92)),
@@ -537,7 +961,6 @@ export class Item3DSimulation {
       position: [0, 0.94, -0.68],
     });
 
-    // Chrome exhaust stack
     this.addWashablePart({
       id: "exhaust",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.09, 0.1, 0.85, seg)),
@@ -549,7 +972,6 @@ export class Item3DSimulation {
       position: [0.32, 0.82, 0.72],
     });
 
-    // Big rear wheels
     this.addWashablePart({
       id: "rear_wheel_l",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.62, 0.62, 0.36, seg)),
@@ -574,7 +996,6 @@ export class Item3DSimulation {
       rotation: [0, 0, Math.PI / 2],
     });
 
-    // Smaller front wheels
     this.addWashablePart({
       id: "front_wheel_l",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.26, seg)),
@@ -600,10 +1021,79 @@ export class Item3DSimulation {
     });
   }
 
+  private buildRocket(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Concrete launch pad base
+    this.addWashablePart({
+      id: "launchpad",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.12, 1.24, 0.28, seg)),
+      cleanHex: 0x64748b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.18,
+      roughness: 0.55,
+      position: [0, -1.26, 0],
+    });
+
+    // Silver-white fuselage body
+    this.addWashablePart({
+      id: "fuselage",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.54, 0.62, 1.72, seg)),
+      cleanHex: 0xf1f5f9,
+      res,
+      wrapU: true,
+      metalness: 0.48,
+      roughness: 0.25,
+      areaWeight: 1.4,
+      position: [0, -0.14, 0],
+    });
+
+    // Crimson nose cone
+    this.addWashablePart({
+      id: "nosecone",
+      geometry: new THREE.ConeGeometry(0.55, 0.96, seg),
+      cleanHex: 0xe11d48,
+      res,
+      wrapU: true,
+      metalness: 0.32,
+      roughness: 0.28,
+      position: [0, 1.2, 0],
+    });
+
+    // Brass-rimmed sky porthole
+    this.addWashablePart({
+      id: "porthole",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.24, 0.24, 0.18, seg)),
+      cleanHex: 0x38bdf8,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.6,
+      roughness: 0.18,
+      position: [0, 0.22, 0.54],
+      rotation: [Math.PI / 2, 0, 0],
+    });
+
+    // 3 swept crimson tail fins
+    const finAngles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+    finAngles.forEach((ang, idx) => {
+      this.addWashablePart({
+        id: `fin_${idx}`,
+        geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.14, 0.82, 0.58)),
+        cleanHex: 0xe11d48,
+        res: smallRes,
+        wrapU: false,
+        metalness: 0.3,
+        roughness: 0.32,
+        position: [Math.sin(ang) * 0.72, -0.76, Math.cos(ang) * 0.72],
+        rotation: [0, ang, 0],
+      });
+    });
+  }
+
   private buildStatue(res: number, seg: number): void {
     const smallRes = Math.max(32, Math.round(res * 0.72));
 
-    // Octagonal marble base plinth
     this.addWashablePart({
       id: "plinth_base",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.06, 1.18, 0.42, 8)),
@@ -615,7 +1105,6 @@ export class Item3DSimulation {
       position: [0, -1.2, 0],
     });
 
-    // Marble pedestal column
     this.addWashablePart({
       id: "pedestal",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 0.78, 1.18)),
@@ -628,7 +1117,6 @@ export class Item3DSimulation {
       position: [0, -0.62, 0],
     });
 
-    // Carved bronze owl torso
     this.addWashablePart({
       id: "owl_body",
       geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.52, 0.64, 1.12, seg)),
@@ -641,7 +1129,6 @@ export class Item3DSimulation {
       position: [0, 0.32, 0],
     });
 
-    // Left & right folded golden-bronze wings
     this.addWashablePart({
       id: "wing_left",
       geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.24, 0.92, 0.68)),
@@ -666,7 +1153,6 @@ export class Item3DSimulation {
       rotation: [0, 0, -0.12],
     });
 
-    // Owl head
     this.addWashablePart({
       id: "owl_head",
       geometry: new THREE.SphereGeometry(0.48, seg, Math.max(10, Math.round(seg * 0.7))),
@@ -678,7 +1164,6 @@ export class Item3DSimulation {
       position: [0, 1.14, 0.04],
     });
 
-    // Golden ear tufts / crown
     this.addWashablePart({
       id: "tuft_left",
       geometry: new THREE.ConeGeometry(0.16, 0.38, 8),
@@ -704,10 +1189,119 @@ export class Item3DSimulation {
     });
   }
 
-  public getPercentClean(): number {
-    if (this.totalInitialGrime <= 0) return 100;
-    const raw = (1 - this.totalRemainingGrime / this.totalInitialGrime) * 100;
+  private buildLighthouse(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Stone pier rock base
+    this.addWashablePart({
+      id: "rock_base",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.08, 1.24, 0.38, 10)),
+      cleanHex: 0x64748b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.12,
+      roughness: 0.6,
+      position: [0, -1.24, 0],
+    });
+
+    // Lower crimson stripe band
+    this.addWashablePart({
+      id: "band_1",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.66, 0.76, 0.62, seg)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: true,
+      metalness: 0.18,
+      roughness: 0.38,
+      position: [0, -0.74, 0],
+    });
+
+    // Middle white stripe band
+    this.addWashablePart({
+      id: "band_2",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.56, 0.66, 0.62, seg)),
+      cleanHex: 0xf8fafc,
+      res,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.36,
+      position: [0, -0.12, 0],
+    });
+
+    // Upper crimson stripe band
+    this.addWashablePart({
+      id: "band_3",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.46, 0.56, 0.62, seg)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: true,
+      metalness: 0.18,
+      roughness: 0.38,
+      position: [0, 0.5, 0],
+    });
+
+    // Observation gallery deck
+    this.addWashablePart({
+      id: "gallery",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.64, 0.6, 0.16, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.4,
+      roughness: 0.38,
+      position: [0, 0.88, 0],
+    });
+
+    // Glowing lantern glass room
+    this.addWashablePart({
+      id: "lantern",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.44, seg)),
+      cleanHex: 0xfef08a,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.35,
+      roughness: 0.18,
+      position: [0, 1.18, 0],
+    });
+
+    // Pointed copper/crimson roof cap
+    this.addWashablePart({
+      id: "roof_cap",
+      geometry: new THREE.ConeGeometry(0.48, 0.44, seg),
+      cleanHex: 0xb91c1c,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.45,
+      roughness: 0.3,
+      position: [0, 1.62, 0],
+    });
+  }
+
+  public getRawPercentClean(): number {
+    let weightedInit = 0;
+    let weightedRem = 0;
+    for (const part of this.parts) {
+      if (part.initialGrimeSum <= 0) continue;
+      weightedInit += part.surfaceArea;
+      weightedRem += part.surfaceArea * (part.remainingGrimeSum / part.initialGrimeSum);
+    }
+    if (weightedInit <= 0) return 100;
+    const raw = (1 - weightedRem / weightedInit) * 100;
     return Math.max(0, Math.min(100, raw));
+  }
+
+  /**
+   * Scales cleanliness smoothly against cleanTargetPercent so visibly spotless
+   * models always climb cleanly to 100% without getting stuck at ~95%.
+   */
+  public getPercentClean(): number {
+    const raw = this.getRawPercentClean();
+    if (raw >= this.cleanTargetPercent) return 100;
+    return Math.max(0, Math.min(99.9, (raw / this.cleanTargetPercent) * 100));
+  }
+
+  public isComplete(): boolean {
+    return this.getRawPercentClean() >= this.cleanTargetPercent;
   }
 
   public applySprayAtUV(
@@ -725,9 +1319,9 @@ export class Item3DSimulation {
     const cx = Math.max(0, Math.min(res - 1, u * res));
     const cy = Math.max(0, Math.min(res - 1, (1 - v) * res));
 
-    // Radius scales smoothly with nozzle & part size
-    const baseRadius = nozzle === "fan" ? res * 0.165 : res * 0.072;
-    const radius = Math.max(2.5, baseRadius / Math.sqrt(part.areaWeight));
+    // Slightly generous UV brush radius so edges and tight seams clean smoothly
+    const baseRadius = nozzle === "fan" ? res * 0.19 : res * 0.085;
+    const radius = Math.max(3.0, baseRadius / Math.sqrt(part.areaWeight));
     const r2 = radius * radius;
 
     const yStart = Math.max(0, Math.floor(cy - radius));
@@ -759,15 +1353,15 @@ export class Item3DSimulation {
         const current = part.grime[idx]!;
         if (current === 0) continue;
 
-        const falloff = 1 - d2 * 0.7;
+        const falloff = 1 - d2 * 0.65;
         const power =
           nozzle === "narrow"
-            ? 135 * falloff
+            ? 140 * falloff
             : current > 145
-              ? 14 * falloff
-              : 52 * falloff;
+              ? 16 * falloff
+              : 56 * falloff;
 
-        const next = current <= power + 5 ? 0 : Math.round(current - power);
+        const next = current <= power + 6 ? 0 : Math.round(current - power);
         const diff = current - next;
         if (diff > 0) {
           if (current >= 155 && next < 155) heavyCleared++;
@@ -813,10 +1407,6 @@ export class Item3DSimulation {
     this.totalRemainingGrime = 0;
   }
 
-  /**
-   * Returns the world-space center of the dirtiest remaining part so Spot Grime
-   * can draw a high-contrast indicator or tell the player to spin the object.
-   */
   public findDirtiestPartWorldPosition(): { pos: THREE.Vector3; partId: string } | null {
     let worst: WashablePart | null = null;
     let worstRatio = 0.015;
@@ -833,10 +1423,6 @@ export class Item3DSimulation {
     return { pos, partId: worst.id };
   }
 
-  /**
-   * Compactly serializes multi-sided grime across all parts (10x10 4-bit grid per part)
-   * so partial clean state persists across reloads and devices.
-   */
   public serializeSnapshot(): string {
     const sample = 10;
     const bytesPerPart = Math.ceil((sample * sample) / 2);
@@ -882,7 +1468,9 @@ export class Item3DSimulation {
     let count = 0;
     for (let y = y0; y < Math.min(res, y1); y++) {
       for (let x = x0; x < Math.min(res, x1); x++) {
-        sum += part.grime[y * res + x]!;
+        const idx = y * res + x;
+        if (part.reachable[idx] === 0) continue;
+        sum += part.grime[idx]!;
         count++;
       }
     }
@@ -916,10 +1504,13 @@ export class Item3DSimulation {
         for (let y = 0; y < res; y++) {
           const sy = Math.min(sample - 1, Math.floor((y / res) * sample));
           for (let x = 0; x < res; x++) {
+            const idx = y * res + x;
+            if (part.reachable[idx] === 0) {
+              part.grime[idx] = 0;
+              continue;
+            }
             const sx = Math.min(sample - 1, Math.floor((x / res) * sample));
             const restoredVal = grid[sy * sample + sx]!;
-            const idx = y * res + x;
-            // Never add grime beyond initial
             const clamped = restoredVal <= 18 ? 0 : Math.min(part.grime[idx]!, restoredVal);
             part.grime[idx] = clamped;
             partRem += clamped;
@@ -968,7 +1559,6 @@ export class Item3DSimulation {
         const alpha = Math.min(0.95, 0.22 + (val / 255) * 0.74);
         const heavyFactor = Math.max(0, Math.min(1, (val - 110) / 110));
         const grain = (part.noise[idx]! - 15) * 0.85;
-        // Color-independent hatch & speck texture on dirty areas
         const hatch = (x + y) % 4 === 0 ? -14 : (x - y) % 6 === 0 ? 9 : 0;
         const heavyDot = val >= 155 && x % 3 === 0 && y % 3 === 0 ? -24 : 0;
 
