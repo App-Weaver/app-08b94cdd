@@ -48,12 +48,20 @@ function sanitizeInProgressMap(raw: unknown): Record<string, InProgressRecord> {
     const updatedAt =
       typeof rec.updatedAt === "string" ? rec.updatedAt : new Date().toISOString();
     if (!Number.isFinite(percent)) continue;
+    const grimeSnapshot =
+      typeof rec.grimeSnapshot === "string" &&
+      rec.grimeSnapshot.length > 0 &&
+      rec.grimeSnapshot.length <= 16000 &&
+      /^[A-Za-z0-9+/=:_|-]+$/.test(rec.grimeSnapshot)
+        ? rec.grimeSnapshot
+        : undefined;
     result[key] = {
       percent: Math.min(100, Math.max(0, Math.round(percent))),
       elapsedSeconds: Number.isFinite(elapsedSeconds)
         ? Math.min(36000, Math.max(0, Math.round(elapsedSeconds)))
         : 0,
       updatedAt,
+      ...(grimeSnapshot ? { grimeSnapshot } : {}),
     };
   }
   return result;

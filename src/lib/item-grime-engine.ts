@@ -1,0 +1,997 @@
+import * as THREE from "three";
+import {
+  mulberry32,
+  type ItemSubject,
+  type JobDefinition,
+  type NozzleType,
+} from "./game-data";
+
+export interface WashablePart {
+  id: string;
+  mesh: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  imageData: ImageData;
+  texture: THREE.CanvasTexture;
+  res: number;
+  wrapU: boolean;
+  cleanRgb: [number, number, number];
+  grime: Uint8Array;
+  noise: Uint8Array;
+  initialGrimeSum: number;
+  remainingGrimeSum: number;
+  areaWeight: number;
+}
+
+export interface ItemSprayResult {
+  grimeRemoved: number;
+  heavyBreakthrough: boolean;
+  percentClean: number;
+}
+
+/**
+ * Remaps BoxGeometry's 6 faces into a non-overlapping 3x2 UV atlas
+ * so spraying the front face never cleans the back or side faces.
+ */
+function applyAtlasBoxUVs(geo: THREE.BoxGeometry): THREE.BoxGeometry {
+  const uv = geo.attributes.uv;
+  if (!uv) return geo;
+  // BoxGeometry has 6 faces * 4 vertices = 24 vertices
+  for (let face = 0; face < 6; face++) {
+    const col = face % 3;
+    const row = Math.floor(face / 3);
+    const uMin = col / 3 + 0.005;
+    const uMax = (col + 1) / 3 - 0.005;
+    const vMin = row / 2 + 0.005;
+    const vMax = (row + 1) / 2 - 0.005;
+
+    for (let i = 0; i < 4; i++) {
+      const idx = face * 4 + i;
+      const u = uv.getX(idx);
+      const v = uv.getY(idx);
+      uv.setXY(idx, uMin + u * (uMax - uMin), vMin + v * (vMax - vMin));
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+/**
+ * Remaps CylinderGeometry caps into lower V band (0..0.32) and barrel into (0.34..1.0)
+ * so top/bottom caps don't overlap the barrel UV.
+ */
+function applySeparateCylinderUVs(geo: THREE.CylinderGeometry): THREE.CylinderGeometry {
+  const uv = geo.attributes.uv;
+  const groups = geo.groups;
+  const index = geo.index;
+  if (!uv || !index || groups.length === 0) return geo;
+
+  const visited = new Uint8Array(uv.count);
+  for (const grp of groups) {
+    const matIdx = grp.materialIndex ?? 0; // 0 = side, 1 = top cap, 2 = bottom cap
+    const end = grp.start + grp.count;
+    for (let i = grp.start; i < end; i++) {
+      const vIdx = index.getX(i);
+      if (visited[vIdx]) continue;
+      visited[vIdx] = 1;
+      const u = uv.getX(vIdx);
+      const v = uv.getY(vIdx);
+      if (matIdx === 0) {
+        uv.setXY(vIdx, u, 0.34 + v * 0.65);
+      } else if (matIdx === 1) {
+        uv.setXY(vIdx, u * 0.48 + 0.01, v * 0.31 + 0.01);
+      } else {
+        uv.setXY(vIdx, 0.51 + u * 0.48, v * 0.31 + 0.01);
+      }
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function hexToRgb(hex: number): [number, number, number] {
+  return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+}
+
+export class Item3DSimulation {
+  public readonly root = new THREE.Group();
+  public readonly parts: WashablePart[] = [];
+  public readonly washableMeshes: THREE.Mesh[] = [];
+  public readonly job: JobDefinition;
+  public readonly cleanTargetPercent: number;
+
+  private totalInitialGrime = 0;
+  private totalRemainingGrime = 0;
+
+  constructor(job: JobDefinition, snapshot?: string) {
+    this.job = job;
+    const fidelity = job.itemFidelity ?? {
+      grimeResolution: 52,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 98.0,
+    };
+    this.cleanTargetPercent = fidelity.cleanTargetPercent;
+
+    const subject: ItemSubject = job.itemSubject ?? "hydrant";
+    this.buildSubject(subject, fidelity.grimeResolution, fidelity.geometrySegments);
+
+    if (snapshot) {
+      this.restoreSnapshot(snapshot);
+    }
+  }
+
+  private addWashablePart(opts: {
+    id: string;
+    geometry: THREE.BufferGeometry;
+    cleanHex: number;
+    res: number;
+    wrapU: boolean;
+    metalness?: number;
+    roughness?: number;
+    areaWeight?: number;
+    position?: [number, number, number];
+    rotation?: [number, number, number];
+  }): THREE.Mesh {
+    const {
+      id,
+      geometry,
+      cleanHex,
+      res,
+      wrapU,
+      metalness = 0.18,
+      roughness = 0.42,
+      areaWeight = 1.0,
+      position,
+      rotation,
+    } = opts;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = res;
+    canvas.height = res;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Could not create 3D part grime canvas");
+    }
+    const imageData = ctx.createImageData(res, res);
+    const totalCells = res * res;
+    const grime = new Uint8Array(totalCells);
+    const noise = new Uint8Array(totalCells);
+
+    // Seed unique per-part grime layout across all sides
+    let partHash = this.job.seed;
+    for (let i = 0; i < id.length; i++) {
+      partHash = (Math.imul(partHash, 31) + id.charCodeAt(i)) >>> 0;
+    }
+    const rng = mulberry32(partHash);
+
+    const blobCount = Math.round(5 + this.job.heavyRatio * 10);
+    const blobs: Array<{ x: number; y: number; r: number; strength: number }> = [];
+    for (let b = 0; b < blobCount; b++) {
+      blobs.push({
+        x: rng() * res,
+        y: rng() * res,
+        r: res * (0.14 + rng() * 0.24),
+        strength: 110 + rng() * 140,
+      });
+    }
+
+    let sum = 0;
+    for (let y = 0; y < res; y++) {
+      for (let x = 0; x < res; x++) {
+        const idx = y * res + x;
+        const g = Math.floor(rng() * 30);
+        noise[idx] = g;
+        let val = 96 + (g - 15) * 0.9;
+
+        for (let b = 0; b < blobs.length; b++) {
+          const blob = blobs[b]!;
+          let dx = Math.abs(x - blob.x);
+          if (wrapU && dx > res / 2) dx = res - dx;
+          const dy = y - blob.y;
+          const d2 = (dx * dx + dy * dy) / (blob.r * blob.r);
+          if (d2 < 1) {
+            const f = (1 - d2) * (1 - d2);
+            val += f * blob.strength;
+          }
+        }
+
+        const clamped = Math.max(58, Math.min(255, Math.round(val)));
+        grime[idx] = clamped;
+        sum += clamped;
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = wrapU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+
+    const material = new THREE.MeshStandardMaterial({
+      map: texture,
+      metalness,
+      roughness,
+    });
+
+    const mesh = new THREE.Mesh(geometry, material);
+    if (position) mesh.position.set(position[0], position[1], position[2]);
+    if (rotation) mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+    mesh.userData.partIndex = this.parts.length;
+
+    const part: WashablePart = {
+      id,
+      mesh,
+      material,
+      canvas,
+      ctx,
+      imageData,
+      texture,
+      res,
+      wrapU,
+      cleanRgb: hexToRgb(cleanHex),
+      grime,
+      noise,
+      initialGrimeSum: sum,
+      remainingGrimeSum: sum,
+      areaWeight,
+    };
+
+    this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
+    this.parts.push(part);
+    this.washableMeshes.push(mesh);
+    this.root.add(mesh);
+    this.totalInitialGrime += sum;
+    this.totalRemainingGrime += sum;
+
+    return mesh;
+  }
+
+  private buildSubject(subject: ItemSubject, res: number, seg: number): void {
+    switch (subject) {
+      case "hydrant":
+        this.buildHydrant(res, seg);
+        break;
+      case "scooter":
+        this.buildScooter(res, seg);
+        break;
+      case "tractor":
+        this.buildTractor(res, seg);
+        break;
+      case "statue":
+        this.buildStatue(res, seg);
+        break;
+    }
+  }
+
+  private buildHydrant(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Cast-iron base pedestal
+    this.addWashablePart({
+      id: "base",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.92, 1.05, 0.34, seg)),
+      cleanHex: 0x334155,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.35,
+      roughness: 0.5,
+      position: [0, -1.18, 0],
+    });
+
+    // Main crimson barrel
+    this.addWashablePart({
+      id: "barrel",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.62, 0.68, 1.75, seg)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: true,
+      metalness: 0.25,
+      roughness: 0.32,
+      areaWeight: 1.4,
+      position: [0, -0.14, 0],
+    });
+
+    // Upper collar ring
+    this.addWashablePart({
+      id: "collar",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.76, 0.76, 0.22, seg)),
+      cleanHex: 0xb91c1c,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.3,
+      roughness: 0.36,
+      position: [0, 0.78, 0],
+    });
+
+    // Domed bonnet
+    this.addWashablePart({
+      id: "bonnet",
+      geometry: new THREE.SphereGeometry(0.64, seg, Math.max(10, Math.round(seg * 0.65))),
+      cleanHex: 0xef4444,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.25,
+      roughness: 0.3,
+      position: [0, 0.94, 0],
+    });
+
+    // Brass top pentagon nut
+    this.addWashablePart({
+      id: "top_nut",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.2, 0.24, 0.26, 5)),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.55,
+      roughness: 0.28,
+      position: [0, 1.62, 0],
+    });
+
+    // Left brass side nozzle
+    this.addWashablePart({
+      id: "nozzle_left",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.25, 0.25, 0.56, seg)),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.55,
+      roughness: 0.28,
+      position: [-0.74, 0.16, 0],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Right brass side nozzle
+    this.addWashablePart({
+      id: "nozzle_right",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.25, 0.25, 0.56, seg)),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.55,
+      roughness: 0.28,
+      position: [0.74, 0.16, 0],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Front steamer cap
+    this.addWashablePart({
+      id: "steamer_front",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.32, 0.34, 0.44, seg)),
+      cleanHex: 0xe2e8f0,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.6,
+      roughness: 0.24,
+      position: [0, 0.02, 0.68],
+      rotation: [Math.PI / 2, 0, 0],
+    });
+  }
+
+  private buildScooter(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Floorboard chassis
+    this.addWashablePart({
+      id: "deck",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.74, 0.18, 1.55)),
+      cleanHex: 0x14b8a6,
+      res,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.35,
+      position: [0, -0.58, 0.05],
+    });
+
+    // Front curved leg shield
+    this.addWashablePart({
+      id: "shield",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 1.15, 0.28)),
+      cleanHex: 0x2dd4bf,
+      res,
+      wrapU: false,
+      metalness: 0.25,
+      roughness: 0.3,
+      position: [0, -0.02, 0.76],
+      rotation: [-0.18, 0, 0],
+    });
+
+    // Rear engine cowl
+    this.addWashablePart({
+      id: "cowl",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.86, 0.72, 1.05)),
+      cleanHex: 0x0d9488,
+      res,
+      wrapU: false,
+      metalness: 0.25,
+      roughness: 0.3,
+      areaWeight: 1.3,
+      position: [0, -0.24, -0.55],
+    });
+
+    // Tan leather saddle
+    this.addWashablePart({
+      id: "seat",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.62, 0.24, 0.92)),
+      cleanHex: 0xb45309,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.08,
+      roughness: 0.55,
+      position: [0, 0.22, -0.35],
+    });
+
+    // Rear delivery box (Sal's Diner!)
+    this.addWashablePart({
+      id: "cargo",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 0.68, 0.68)),
+      cleanHex: 0xfef3c7,
+      res,
+      wrapU: false,
+      metalness: 0.12,
+      roughness: 0.35,
+      position: [0, 0.64, -0.96],
+    });
+
+    // Handlebar & headlamp cowl
+    this.addWashablePart({
+      id: "headlamp",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.24, 0.24, 0.32, seg)),
+      cleanHex: 0xf8fafc,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.55,
+      roughness: 0.22,
+      position: [0, 0.72, 0.66],
+      rotation: [Math.PI / 2, 0, 0],
+    });
+
+    this.addWashablePart({
+      id: "handlebars",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.08, 0.08, 1.18, seg)),
+      cleanHex: 0xcbd5e1,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.65,
+      roughness: 0.24,
+      position: [0, 0.72, 0.54],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Front & rear wheels
+    this.addWashablePart({
+      id: "wheel_front",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.24, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [0, -0.82, 0.96],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    this.addWashablePart({
+      id: "wheel_rear",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.4, 0.4, 0.28, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [0, -0.8, -0.82],
+      rotation: [0, 0, Math.PI / 2],
+    });
+  }
+
+  private buildTractor(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Main yellow engine hood
+    this.addWashablePart({
+      id: "hood",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.86, 0.78, 1.45)),
+      cleanHex: 0xeab308,
+      res,
+      wrapU: false,
+      metalness: 0.24,
+      roughness: 0.3,
+      areaWeight: 1.35,
+      position: [0, 0.08, 0.48],
+    });
+
+    // Lower forest-green chassis
+    this.addWashablePart({
+      id: "chassis",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.76, 0.42, 1.95)),
+      cleanHex: 0x15803d,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.25,
+      roughness: 0.4,
+      position: [0, -0.45, 0.1],
+    });
+
+    // Rear cab roof & cockpit block
+    this.addWashablePart({
+      id: "cab_body",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.06, 0.96, 0.92)),
+      cleanHex: 0x16a34a,
+      res,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.35,
+      position: [0, 0.36, -0.68],
+    });
+
+    this.addWashablePart({
+      id: "cab_roof",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.22, 0.18, 1.08)),
+      cleanHex: 0xfef08a,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.15,
+      roughness: 0.35,
+      position: [0, 0.94, -0.68],
+    });
+
+    // Chrome exhaust stack
+    this.addWashablePart({
+      id: "exhaust",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.09, 0.1, 0.85, seg)),
+      cleanHex: 0x94a3b8,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.65,
+      roughness: 0.24,
+      position: [0.32, 0.82, 0.72],
+    });
+
+    // Big rear wheels
+    this.addWashablePart({
+      id: "rear_wheel_l",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.62, 0.62, 0.36, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [-0.74, -0.42, -0.68],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    this.addWashablePart({
+      id: "rear_wheel_r",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.62, 0.62, 0.36, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [0.74, -0.42, -0.68],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    // Smaller front wheels
+    this.addWashablePart({
+      id: "front_wheel_l",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.26, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [-0.62, -0.66, 0.88],
+      rotation: [0, 0, Math.PI / 2],
+    });
+
+    this.addWashablePart({
+      id: "front_wheel_r",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.38, 0.38, 0.26, seg)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.15,
+      roughness: 0.65,
+      position: [0.62, -0.66, 0.88],
+      rotation: [0, 0, Math.PI / 2],
+    });
+  }
+
+  private buildStatue(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.72));
+
+    // Octagonal marble base plinth
+    this.addWashablePart({
+      id: "plinth_base",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(1.06, 1.18, 0.42, 8)),
+      cleanHex: 0xf1f5f9,
+      res,
+      wrapU: true,
+      metalness: 0.08,
+      roughness: 0.38,
+      position: [0, -1.2, 0],
+    });
+
+    // Marble pedestal column
+    this.addWashablePart({
+      id: "pedestal",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.18, 0.78, 1.18)),
+      cleanHex: 0xe2e8f0,
+      res,
+      wrapU: false,
+      metalness: 0.1,
+      roughness: 0.35,
+      areaWeight: 1.3,
+      position: [0, -0.62, 0],
+    });
+
+    // Carved bronze owl torso
+    this.addWashablePart({
+      id: "owl_body",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.52, 0.64, 1.12, seg)),
+      cleanHex: 0x0f766e,
+      res,
+      wrapU: true,
+      metalness: 0.48,
+      roughness: 0.32,
+      areaWeight: 1.3,
+      position: [0, 0.32, 0],
+    });
+
+    // Left & right folded golden-bronze wings
+    this.addWashablePart({
+      id: "wing_left",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.24, 0.92, 0.68)),
+      cleanHex: 0xd97706,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.55,
+      roughness: 0.28,
+      position: [-0.6, 0.28, -0.04],
+      rotation: [0, 0, 0.12],
+    });
+
+    this.addWashablePart({
+      id: "wing_right",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.24, 0.92, 0.68)),
+      cleanHex: 0xd97706,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.55,
+      roughness: 0.28,
+      position: [0.6, 0.28, -0.04],
+      rotation: [0, 0, -0.12],
+    });
+
+    // Owl head
+    this.addWashablePart({
+      id: "owl_head",
+      geometry: new THREE.SphereGeometry(0.48, seg, Math.max(10, Math.round(seg * 0.7))),
+      cleanHex: 0x14b8a6,
+      res,
+      wrapU: true,
+      metalness: 0.45,
+      roughness: 0.3,
+      position: [0, 1.14, 0.04],
+    });
+
+    // Golden ear tufts / crown
+    this.addWashablePart({
+      id: "tuft_left",
+      geometry: new THREE.ConeGeometry(0.16, 0.38, 8),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.6,
+      roughness: 0.26,
+      position: [-0.28, 1.56, 0.04],
+      rotation: [0, 0, 0.28],
+    });
+
+    this.addWashablePart({
+      id: "tuft_right",
+      geometry: new THREE.ConeGeometry(0.16, 0.38, 8),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.6,
+      roughness: 0.26,
+      position: [0.28, 1.56, 0.04],
+      rotation: [0, 0, -0.28],
+    });
+  }
+
+  public getPercentClean(): number {
+    if (this.totalInitialGrime <= 0) return 100;
+    const raw = (1 - this.totalRemainingGrime / this.totalInitialGrime) * 100;
+    return Math.max(0, Math.min(100, raw));
+  }
+
+  public applySprayAtUV(
+    partIndex: number,
+    u: number,
+    v: number,
+    nozzle: NozzleType,
+  ): ItemSprayResult {
+    const part = this.parts[partIndex];
+    if (!part) {
+      return { grimeRemoved: 0, heavyBreakthrough: false, percentClean: this.getPercentClean() };
+    }
+
+    const res = part.res;
+    const cx = Math.max(0, Math.min(res - 1, u * res));
+    const cy = Math.max(0, Math.min(res - 1, (1 - v) * res));
+
+    // Radius scales smoothly with nozzle & part size
+    const baseRadius = nozzle === "fan" ? res * 0.165 : res * 0.072;
+    const radius = Math.max(2.5, baseRadius / Math.sqrt(part.areaWeight));
+    const r2 = radius * radius;
+
+    const yStart = Math.max(0, Math.floor(cy - radius));
+    const yEnd = Math.min(res - 1, Math.ceil(cy + radius));
+
+    let minX = res;
+    let maxX = -1;
+    let grimeRemoved = 0;
+    let heavyCleared = 0;
+
+    for (let y = yStart; y <= yEnd; y++) {
+      const dy = y - cy;
+      const dy2 = dy * dy;
+      const rowOffset = y * res;
+
+      const xSpan = Math.ceil(Math.sqrt(Math.max(0, r2 - dy2)));
+      for (let dxRaw = -xSpan; dxRaw <= xSpan; dxRaw++) {
+        let x = Math.round(cx + dxRaw);
+        if (part.wrapU) {
+          x = ((x % res) + res) % res;
+        } else if (x < 0 || x >= res) {
+          continue;
+        }
+
+        const d2 = (dxRaw * dxRaw + dy2) / r2;
+        if (d2 >= 1) continue;
+
+        const idx = rowOffset + x;
+        const current = part.grime[idx]!;
+        if (current === 0) continue;
+
+        const falloff = 1 - d2 * 0.7;
+        const power =
+          nozzle === "narrow"
+            ? 135 * falloff
+            : current > 145
+              ? 14 * falloff
+              : 52 * falloff;
+
+        const next = current <= power + 5 ? 0 : Math.round(current - power);
+        const diff = current - next;
+        if (diff > 0) {
+          if (current >= 155 && next < 155) heavyCleared++;
+          part.grime[idx] = next;
+          part.remainingGrimeSum -= diff;
+          this.totalRemainingGrime -= diff;
+          grimeRemoved += diff;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+    }
+
+    if (this.totalRemainingGrime < 0) this.totalRemainingGrime = 0;
+
+    if (grimeRemoved > 0) {
+      if (part.wrapU && maxX - minX > res * 0.5) {
+        this.rebuildPartRect(part, 0, yStart, res - 1, yEnd);
+      } else if (maxX >= minX) {
+        this.rebuildPartRect(
+          part,
+          Math.max(0, minX - 1),
+          Math.max(0, yStart - 1),
+          Math.min(res - 1, maxX + 1),
+          Math.min(res - 1, yEnd + 1),
+        );
+      }
+    }
+
+    return {
+      grimeRemoved,
+      heavyBreakthrough: heavyCleared >= 3,
+      percentClean: this.getPercentClean(),
+    };
+  }
+
+  public clearAllRemaining(): void {
+    for (const part of this.parts) {
+      part.grime.fill(0);
+      part.remainingGrimeSum = 0;
+      this.rebuildPartRect(part, 0, 0, part.res - 1, part.res - 1);
+    }
+    this.totalRemainingGrime = 0;
+  }
+
+  /**
+   * Returns the world-space center of the dirtiest remaining part so Spot Grime
+   * can draw a high-contrast indicator or tell the player to spin the object.
+   */
+  public findDirtiestPartWorldPosition(): { pos: THREE.Vector3; partId: string } | null {
+    let worst: WashablePart | null = null;
+    let worstRatio = 0.015;
+    for (const part of this.parts) {
+      const ratio = part.initialGrimeSum > 0 ? part.remainingGrimeSum / part.initialGrimeSum : 0;
+      if (ratio > worstRatio) {
+        worstRatio = ratio;
+        worst = part;
+      }
+    }
+    if (!worst) return null;
+    const pos = new THREE.Vector3();
+    worst.mesh.getWorldPosition(pos);
+    return { pos, partId: worst.id };
+  }
+
+  /**
+   * Compactly serializes multi-sided grime across all parts (10x10 4-bit grid per part)
+   * so partial clean state persists across reloads and devices.
+   */
+  public serializeSnapshot(): string {
+    const sample = 10;
+    const bytesPerPart = Math.ceil((sample * sample) / 2);
+    const buf = new Uint8Array(this.parts.length * bytesPerPart);
+    let offset = 0;
+
+    for (const part of this.parts) {
+      const res = part.res;
+      for (let i = 0; i < sample * sample; i += 2) {
+        const sy0 = Math.floor(i / sample);
+        const sx0 = i % sample;
+        const v0 = this.sampleBlockAvg(part, sx0, sy0, sample, res);
+
+        const sy1 = Math.floor((i + 1) / sample);
+        const sx1 = (i + 1) % sample;
+        const v1 = this.sampleBlockAvg(part, sx1, sy1, sample, res);
+
+        const q0 = Math.min(15, Math.round((v0 / 255) * 15));
+        const q1 = Math.min(15, Math.round((v1 / 255) * 15));
+        buf[offset++] = (q0 << 4) | q1;
+      }
+    }
+
+    let binary = "";
+    for (let i = 0; i < buf.length; i++) {
+      binary += String.fromCharCode(buf[i]!);
+    }
+    return `v1:${this.parts.length}:${btoa(binary)}`;
+  }
+
+  private sampleBlockAvg(
+    part: WashablePart,
+    bx: number,
+    by: number,
+    sample: number,
+    res: number,
+  ): number {
+    const x0 = Math.floor((bx / sample) * res);
+    const x1 = Math.max(x0 + 1, Math.floor(((bx + 1) / sample) * res));
+    const y0 = Math.floor((by / sample) * res);
+    const y1 = Math.max(y0 + 1, Math.floor(((by + 1) / sample) * res));
+    let sum = 0;
+    let count = 0;
+    for (let y = y0; y < Math.min(res, y1); y++) {
+      for (let x = x0; x < Math.min(res, x1); x++) {
+        sum += part.grime[y * res + x]!;
+        count++;
+      }
+    }
+    return count > 0 ? sum / count : 0;
+  }
+
+  public restoreSnapshot(snapshot: string): void {
+    try {
+      const parts = snapshot.split(":");
+      if (parts.length !== 3 || parts[0] !== "v1") return;
+      const partCount = Number(parts[1]);
+      if (partCount !== this.parts.length) return;
+      const binary = atob(parts[2]!);
+      const sample = 10;
+      const bytesPerPart = Math.ceil((sample * sample) / 2);
+      if (binary.length !== partCount * bytesPerPart) return;
+
+      let totalRem = 0;
+      let offset = 0;
+
+      for (const part of this.parts) {
+        const res = part.res;
+        const grid = new Uint8Array(sample * sample);
+        for (let i = 0; i < sample * sample; i += 2) {
+          const byte = binary.charCodeAt(offset++);
+          grid[i] = Math.round(((byte >> 4) & 0x0f) * (255 / 15));
+          grid[i + 1] = Math.round((byte & 0x0f) * (255 / 15));
+        }
+
+        let partRem = 0;
+        for (let y = 0; y < res; y++) {
+          const sy = Math.min(sample - 1, Math.floor((y / res) * sample));
+          for (let x = 0; x < res; x++) {
+            const sx = Math.min(sample - 1, Math.floor((x / res) * sample));
+            const restoredVal = grid[sy * sample + sx]!;
+            const idx = y * res + x;
+            // Never add grime beyond initial
+            const clamped = restoredVal <= 18 ? 0 : Math.min(part.grime[idx]!, restoredVal);
+            part.grime[idx] = clamped;
+            partRem += clamped;
+          }
+        }
+
+        part.remainingGrimeSum = partRem;
+        totalRem += partRem;
+        this.rebuildPartRect(part, 0, 0, res - 1, res - 1);
+      }
+
+      this.totalRemainingGrime = totalRem;
+    } catch {
+      // Ignore malformed snapshots safely
+    }
+  }
+
+  private rebuildPartRect(
+    part: WashablePart,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void {
+    const res = part.res;
+    const data = part.imageData.data;
+    const [cr, cg, cb] = part.cleanRgb;
+    const [lr, lg, lb] = this.job.grimeColor;
+    const [hr, hg, hb] = this.job.heavyGrimeColor;
+
+    for (let y = y0; y <= y1; y++) {
+      const rowOffset = y * res;
+      for (let x = x0; x <= x1; x++) {
+        const idx = rowOffset + x;
+        const val = part.grime[idx]!;
+        const p = idx * 4;
+
+        if (val === 0) {
+          data[p] = cr;
+          data[p + 1] = cg;
+          data[p + 2] = cb;
+          data[p + 3] = 255;
+          continue;
+        }
+
+        const alpha = Math.min(0.95, 0.22 + (val / 255) * 0.74);
+        const heavyFactor = Math.max(0, Math.min(1, (val - 110) / 110));
+        const grain = (part.noise[idx]! - 15) * 0.85;
+        // Color-independent hatch & speck texture on dirty areas
+        const hatch = (x + y) % 4 === 0 ? -14 : (x - y) % 6 === 0 ? 9 : 0;
+        const heavyDot = val >= 155 && x % 3 === 0 && y % 3 === 0 ? -24 : 0;
+
+        const gr = lr + (hr - lr) * heavyFactor + grain + hatch + heavyDot;
+        const gg = lg + (hg - lg) * heavyFactor + grain + hatch + heavyDot;
+        const gb = lb + (hb - lb) * heavyFactor + grain + hatch + heavyDot;
+
+        data[p] = Math.max(0, Math.min(255, Math.round(cr * (1 - alpha) + gr * alpha)));
+        data[p + 1] = Math.max(0, Math.min(255, Math.round(cg * (1 - alpha) + gg * alpha)));
+        data[p + 2] = Math.max(0, Math.min(255, Math.round(cb * (1 - alpha) + gb * alpha)));
+        data[p + 3] = 255;
+      }
+    }
+
+    part.ctx.putImageData(part.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    part.texture.needsUpdate = true;
+  }
+
+  public dispose(): void {
+    for (const part of this.parts) {
+      part.mesh.geometry.dispose();
+      part.material.dispose();
+      part.texture.dispose();
+    }
+  }
+}

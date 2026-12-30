@@ -1,5 +1,7 @@
 export type NozzleType = "fan" | "narrow";
 
+export type JobType = "wall" | "item";
+
 export type SurfaceTheme =
   | "patio"
   | "diner"
@@ -10,13 +12,32 @@ export type SurfaceTheme =
   | "greenhouse"
   | "carousel";
 
+export type ItemSubject = "hydrant" | "scooter" | "tractor" | "statue";
+
+export type ItemCategory = "Everyday Object" | "Vehicle" | "Statue & Monument";
+
+export interface ItemFidelityConfig {
+  /** UV grime canvas resolution per part (e.g. 48 or 64) */
+  grimeResolution: number;
+  /** Radial/curve segments for procedural 3D meshes */
+  geometrySegments: number;
+  /** Cap devicePixelRatio to keep frame rate smooth on mid-range phones */
+  pixelRatioCap: number;
+  /** Completion threshold percentage (0-100) across all sides */
+  cleanTargetPercent: number;
+}
+
 export interface JobDefinition {
   id: string;
   index: number;
+  jobType: JobType;
   title: string;
   client: string;
   location: string;
   theme: SurfaceTheme;
+  itemSubject?: ItemSubject;
+  itemCategory?: ItemCategory;
+  itemFidelity?: ItemFidelityConfig;
   grimeLabel: string;
   grimeColor: [number, number, number];
   heavyGrimeColor: [number, number, number];
@@ -41,6 +62,8 @@ export interface InProgressRecord {
   percent: number;
   elapsedSeconds: number;
   updatedAt: string;
+  /** Compact serialized partial grime state for multi-sided 3D item jobs */
+  grimeSnapshot?: string;
 }
 
 export interface PlayerProgress {
@@ -56,6 +79,7 @@ export const STORY_JOBS: JobDefinition[] = [
   {
     id: "patio",
     index: 0,
+    jobType: "wall",
     title: "Garden Patio",
     client: "Ms. Gable",
     location: "14 Willow Lane",
@@ -71,8 +95,35 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 1042,
   },
   {
-    id: "diner",
+    id: "hydrant",
     index: 1,
+    jobType: "item",
+    title: "Corner Fire Hydrant",
+    client: "Chief Morales",
+    location: "Willow & 2nd Ave",
+    theme: "patio",
+    itemSubject: "hydrant",
+    itemCategory: "Everyday Object",
+    itemFidelity: {
+      grimeResolution: 56,
+      geometrySegments: 20,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 98.0,
+    },
+    grimeLabel: "Road Splash & Rust",
+    grimeColor: [112, 92, 74],
+    heavyGrimeColor: [74, 48, 34],
+    accentColor: "#DC2626",
+    brief: "Our corner hydrant is caked in mud on all sides! Spin it around to blast the back nozzles and brass caps clean.",
+    completionQuote: "Bright crimson and gleaming brass from every angle! That's curb appeal the whole firehouse noticed.",
+    difficulty: "Light",
+    heavyRatio: 0.25,
+    seed: 1553,
+  },
+  {
+    id: "diner",
+    index: 2,
+    jobType: "wall",
     title: "Retro Diner Sign",
     client: "Sal",
     location: "Route 9 Diner",
@@ -88,8 +139,35 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 2089,
   },
   {
+    id: "scooter",
+    index: 3,
+    jobType: "item",
+    title: "Sal's Delivery Scooter",
+    client: "Sal",
+    location: "Route 9 Diner Lot",
+    theme: "diner",
+    itemSubject: "scooter",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 56,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 97.5,
+    },
+    grimeLabel: "Rain Mud & Exhaust",
+    grimeColor: [104, 94, 82],
+    heavyGrimeColor: [58, 48, 40],
+    accentColor: "#0D9488",
+    brief: "After yesterday's downpour, my mint delivery scooter is splattered from fender to cargo box. Clean every side!",
+    completionQuote: "She's sparkling like showroom chrome! Best delivery ride in the county.",
+    difficulty: "Medium",
+    heavyRatio: 0.3,
+    seed: 2647,
+  },
+  {
     id: "bench",
-    index: 2,
+    index: 4,
+    jobType: "wall",
     title: "Harbor Pier Deck",
     client: "Capt. Okafor",
     location: "Pier 4 Promenade",
@@ -106,7 +184,8 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "skate",
-    index: 3,
+    index: 5,
+    jobType: "wall",
     title: "Sunnybrook Ramp",
     client: "Mina & Crew",
     location: "Sunnybrook Park",
@@ -122,8 +201,35 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 4211,
   },
   {
+    id: "tractor",
+    index: 6,
+    jobType: "item",
+    title: "Vintage Park Tractor",
+    client: "Ranger Boone",
+    location: "Sunnybrook Shed",
+    theme: "patio",
+    itemSubject: "tractor",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 52,
+      geometrySegments: 16,
+      pixelRatioCap: 1.5,
+      cleanTargetPercent: 97.5,
+    },
+    grimeLabel: "Field Clay & Grease",
+    grimeColor: [106, 86, 62],
+    heavyGrimeColor: [60, 44, 30],
+    accentColor: "#CA8A04",
+    brief: "Our parade tractor hauled mulch all spring. Rotate around the big rear wheels, cab roof, and exhaust stack to strip the clay!",
+    completionQuote: "That sunny yellow hood is blinding! She's officially ready to lead the town parade.",
+    difficulty: "Heavy",
+    heavyRatio: 0.4,
+    seed: 4789,
+  },
+  {
     id: "bakery",
-    index: 4,
+    index: 7,
+    jobType: "wall",
     title: "Brick Bakery Wall",
     client: "Chef Henri",
     location: "Crumb & Crust",
@@ -140,7 +246,8 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "clock",
-    index: 5,
+    index: 8,
+    jobType: "wall",
     title: "Clocktower Mosaic",
     client: "Mayor Lin",
     location: "Town Square",
@@ -156,8 +263,35 @@ export const STORY_JOBS: JobDefinition[] = [
     seed: 6419,
   },
   {
+    id: "statue",
+    index: 9,
+    jobType: "item",
+    title: "Centennial Owl Statue",
+    client: "Mayor Lin",
+    location: "Town Square Fountain",
+    theme: "clock",
+    itemSubject: "statue",
+    itemCategory: "Statue & Monument",
+    itemFidelity: {
+      grimeResolution: 56,
+      geometrySegments: 18,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 98.0,
+    },
+    grimeLabel: "Patina Moss & Soot",
+    grimeColor: [90, 98, 84],
+    heavyGrimeColor: [48, 60, 46],
+    accentColor: "#0F766E",
+    brief: "Our beloved bronze-and-marble owl monument needs a full 360° restoration before the festival ribbon cutting.",
+    completionQuote: "Every feather and marble plinth gleams! The whole square looks a hundred years younger.",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.48,
+    seed: 6997,
+  },
+  {
     id: "greenhouse",
-    index: 6,
+    index: 10,
+    jobType: "wall",
     title: "Botanical Skylight",
     client: "Dr. Patel",
     location: "Conservatory Roof",
@@ -174,7 +308,8 @@ export const STORY_JOBS: JobDefinition[] = [
   },
   {
     id: "carousel",
-    index: 7,
+    index: 11,
+    jobType: "wall",
     title: "Grand Carousel Deck",
     client: "Clara Vance",
     location: "Boardwalk Pavilion",
@@ -200,6 +335,18 @@ const DAILY_THEMES: SurfaceTheme[] = [
   "clock",
   "greenhouse",
   "carousel",
+];
+
+const DAILY_ITEM_SUBJECTS: Array<{
+  subject: ItemSubject;
+  category: ItemCategory;
+  title: string;
+  accent: string;
+}> = [
+  { subject: "hydrant", category: "Everyday Object", title: "Market Corner Hydrant", accent: "#DC2626" },
+  { subject: "scooter", category: "Vehicle", title: "Bistro Express Scooter", accent: "#0D9488" },
+  { subject: "tractor", category: "Vehicle", title: "Orchard Utility Tractor", accent: "#CA8A04" },
+  { subject: "statue", category: "Statue & Monument", title: "Library Owl Monument", accent: "#0F766E" },
 ];
 
 const DAILY_TITLES = [
@@ -247,17 +394,52 @@ export function mulberry32(seed: number): () => number {
 export function createDailyJob(dateKey: string): JobDefinition {
   const seed = hashString(`jetwash-daily-${dateKey}`);
   const rng = mulberry32(seed);
-  const themeIdx = Math.floor(rng() * DAILY_THEMES.length);
-  const theme = DAILY_THEMES[themeIdx] ?? "patio";
-  const title = DAILY_TITLES[themeIdx] ?? "Daily Courtyard";
+  const isItemDay = rng() < 0.45;
   const client = DAILY_CLIENTS[Math.floor(rng() * DAILY_CLIENTS.length)] ?? "Town Resident";
   const heavyRatio = 0.28 + rng() * 0.24;
 
-  const baseJob = STORY_JOBS[themeIdx] ?? STORY_JOBS[0];
+  if (isItemDay) {
+    const pick = DAILY_ITEM_SUBJECTS[Math.floor(rng() * DAILY_ITEM_SUBJECTS.length)]!;
+    return {
+      id: `daily:${dateKey}`,
+      index: -1,
+      jobType: "item",
+      title: `Daily: ${pick.title}`,
+      client,
+      location: `Daily 3D Wash · ${dateKey}`,
+      theme: "patio",
+      itemSubject: pick.subject,
+      itemCategory: pick.category,
+      itemFidelity: {
+        grimeResolution: 52,
+        geometrySegments: 18,
+        pixelRatioCap: 1.75,
+        cleanTargetPercent: 97.5,
+      },
+      grimeLabel: "Daily 360° Grime",
+      grimeColor: [104, 94, 80],
+      heavyGrimeColor: [56, 48, 38],
+      accentColor: pick.accent,
+      brief: `Today's 3D rush order from ${client}! Rotate to clean all sides and post your daily score.`,
+      completionQuote: `Spotless from every angle! ${client} left a 5-star review for JetWash Co.`,
+      difficulty: heavyRatio > 0.44 ? "Heavy" : "Medium",
+      heavyRatio,
+      seed,
+      isDaily: true,
+      dailyDateKey: dateKey,
+    };
+  }
+
+  const themeIdx = Math.floor(rng() * DAILY_THEMES.length);
+  const theme = DAILY_THEMES[themeIdx] ?? "patio";
+  const title = DAILY_TITLES[themeIdx] ?? "Daily Courtyard";
+  const wallJobs = STORY_JOBS.filter((j) => j.jobType === "wall");
+  const baseJob = wallJobs[themeIdx % wallJobs.length] ?? STORY_JOBS[0];
 
   return {
     id: `daily:${dateKey}`,
     index: -1,
+    jobType: "wall",
     title: `Daily: ${title}`,
     client,
     location: `Daily Wash · ${dateKey}`,

@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/account-modal";
 import { JobsDrawer } from "@/components/jobs-drawer";
 import { LeaderboardModal } from "@/components/leaderboard-modal";
+import {
+  Wash3DCanvas,
+  type ItemInteractionMode,
+} from "@/components/wash-3d-canvas";
 import { WashCanvas } from "@/components/wash-canvas";
 import { WashAudioEngine } from "@/lib/audio-engine";
 import {
@@ -81,6 +85,7 @@ export function JetWashGame() {
 
   const [resetKey, setResetKey] = useState(0);
   const [nozzle, setNozzle] = useState<NozzleType>("fan");
+  const [itemMode, setItemMode] = useState<ItemInteractionMode>("spray");
   const [percentClean, setPercentClean] = useState(0);
   const [spotterTrigger, setSpotterTrigger] = useState(0);
   const [muted, setMuted] = useState(() =>
@@ -288,6 +293,7 @@ export function JetWashGame() {
   const handleSelectJob = useCallback(
     (job: JobDefinition) => {
       setActiveJob(job);
+      setItemMode("spray");
       setCompletionState(null);
       setPercentClean(0);
       setResetKey((k) => k + 1);
@@ -301,6 +307,21 @@ export function JetWashGame() {
     },
     [saveProgress],
   );
+
+  const handleToggleItemMode = useCallback(() => {
+    setItemMode((prev) => {
+      const next: ItemInteractionMode = prev === "spray" ? "rotate" : "spray";
+      audioRef.current?.playNozzleClick(next === "spray" ? "narrow" : "fan");
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(8);
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const handleToggleNozzle = useCallback((nextNozzle: NozzleType) => {
     setNozzle(nextNozzle);
@@ -333,16 +354,27 @@ export function JetWashGame() {
   }, []);
 
   const handleResetJob = useCallback(() => {
+    setItemMode("spray");
     setCompletionState(null);
     setPercentClean(0);
     setResetKey((k) => k + 1);
-  }, []);
+    saveProgress((prev) => {
+      if (!prev.inProgress[activeJob.id]) return prev;
+      const nextInProgress = { ...prev.inProgress };
+      delete nextInProgress[activeJob.id];
+      return {
+        ...prev,
+        inProgress: nextInProgress,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }, [activeJob.id, saveProgress]);
 
   const handleCanvasProgress = useCallback(
-    (percent: number, elapsedSeconds: number) => {
+    (percent: number, elapsedSeconds: number, grimeSnapshot?: string) => {
       const rounded = Math.round(percent);
       setPercentClean(rounded);
-      if (rounded > 0 && rounded < 100 && rounded % 15 === 0) {
+      if ((rounded > 0 && rounded < 100 && rounded % 15 === 0) || grimeSnapshot) {
         saveProgress((prev) => ({
           ...prev,
           inProgress: {
@@ -351,6 +383,11 @@ export function JetWashGame() {
               percent: rounded,
               elapsedSeconds,
               updatedAt: new Date().toISOString(),
+              ...(grimeSnapshot
+                ? { grimeSnapshot }
+                : prev.inProgress[activeJob.id]?.grimeSnapshot
+                  ? { grimeSnapshot: prev.inProgress[activeJob.id]!.grimeSnapshot }
+                  : {}),
             },
           },
           updatedAt: new Date().toISOString(),
@@ -542,9 +579,20 @@ export function JetWashGame() {
               {activeJob.isDaily ? "★" : activeJob.index + 1}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-extrabold leading-tight text-slate-900">
-                {activeJob.title}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="truncate text-sm font-extrabold leading-tight text-slate-900">
+                  {activeJob.title}
+                </p>
+                <span
+                  className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wide ${
+                    activeJob.jobType === "item"
+                      ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                      : "border-slate-300 bg-white text-slate-700"
+                  }`}
+                >
+                  {activeJob.jobType === "item" ? "3D" : "Wall"}
+                </span>
+              </div>
               <p className="truncate text-[11px] font-semibold text-slate-600">
                 Jobs {careerJobsCompleted}/{STORY_JOBS.length} · Tap to switch ▾
               </p>
@@ -627,17 +675,33 @@ export function JetWashGame() {
 
       {/* Center Playable Surface */}
       <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-3 py-2.5">
-        <WashCanvas
-          job={activeJob}
-          resetKey={resetKey}
-          nozzle={nozzle}
-          spotterTrigger={spotterTrigger}
-          reducedMotion={reducedMotion}
-          audioRef={audioRef}
-          isCompleted={completionState !== null}
-          onProgress={handleCanvasProgress}
-          onComplete={handleJobComplete}
-        />
+        {activeJob.jobType === "item" ? (
+          <Wash3DCanvas
+            job={activeJob}
+            resetKey={resetKey}
+            nozzle={nozzle}
+            interactionMode={itemMode}
+            initialSnapshot={progress.inProgress[activeJob.id]?.grimeSnapshot}
+            spotterTrigger={spotterTrigger}
+            reducedMotion={reducedMotion}
+            audioRef={audioRef}
+            isCompleted={completionState !== null}
+            onProgress={handleCanvasProgress}
+            onComplete={handleJobComplete}
+          />
+        ) : (
+          <WashCanvas
+            job={activeJob}
+            resetKey={resetKey}
+            nozzle={nozzle}
+            spotterTrigger={spotterTrigger}
+            reducedMotion={reducedMotion}
+            audioRef={audioRef}
+            isCompleted={completionState !== null}
+            onProgress={handleCanvasProgress}
+            onComplete={handleJobComplete}
+          />
+        )}
 
         {/* Job Complete Overlay (1-tap Next Job / Play Again, tap-to-dismiss) */}
         {completionState && (
@@ -768,20 +832,73 @@ export function JetWashGame() {
 
       {/* Bottom Thumb Zone Controls */}
       <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
-        <div className="grid grid-cols-12 gap-2">
+        <div className="grid grid-cols-12 gap-1.5">
+          {/* 3D Item Spray / Rotate Mode Toggle (only shown on Item jobs) */}
+          {activeJob.jobType === "item" && (
+            <button
+              type="button"
+              onClick={handleToggleItemMode}
+              aria-pressed={itemMode === "rotate"}
+              aria-label={`Interaction mode: ${itemMode === "spray" ? "Spray" : "Rotate"}. Tap to switch.`}
+              className={`col-span-3 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-1.5 py-1.5 transition active:scale-[0.96] ${
+                itemMode === "rotate"
+                  ? "border-amber-500 bg-amber-500 text-slate-950 shadow-md shadow-amber-500/25"
+                  : "border-slate-900 bg-slate-900 text-white shadow-md shadow-slate-900/20"
+              }`}
+            >
+              <span className="flex items-center gap-1 text-xs font-extrabold">
+                {itemMode === "spray" ? (
+                  <>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M12 2.5C12 2.5 6 10 6 14.5C6 17.8 8.7 20.5 12 20.5C15.3 20.5 18 17.8 18 14.5C18 10 12 2.5 12 2.5Z"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    Spray
+                  </>
+                ) : (
+                  <>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M20 12A8 8 0 1 1 17.6 6.3M20 4V9H15"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    Rotate
+                  </>
+                )}
+              </span>
+              <span
+                className={`mt-0.5 text-[10px] font-bold ${
+                  itemMode === "rotate" ? "text-slate-900/80" : "text-slate-300"
+                }`}
+              >
+                {itemMode === "spray" ? "Tap: Spin" : "Tap: Wash"}
+              </span>
+            </button>
+          )}
+
           {/* Wide Fan Nozzle */}
           <button
             type="button"
             onClick={() => handleToggleNozzle("fan")}
             aria-pressed={nozzle === "fan"}
-            className={`col-span-4 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1.5 transition active:scale-[0.97] ${
+            className={`${
+              activeJob.jobType === "item" ? "col-span-3" : "col-span-4"
+            } flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-1.5 py-1.5 transition active:scale-[0.97] ${
               nozzle === "fan"
                 ? "border-sky-600 bg-sky-600 text-white shadow-md shadow-sky-600/25"
                 : "border-slate-200 bg-slate-50 text-slate-800 hover:border-sky-300"
             }`}
           >
             <span className="flex items-center gap-1 text-xs font-extrabold">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path
                   d="M12 19V14M12 14L4 5M12 14L8.5 4M12 14V3.5M12 14L15.5 4M12 14L20 5"
                   stroke="currentColor"
@@ -805,14 +922,16 @@ export function JetWashGame() {
             type="button"
             onClick={() => handleToggleNozzle("narrow")}
             aria-pressed={nozzle === "narrow"}
-            className={`col-span-4 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1.5 transition active:scale-[0.97] ${
+            className={`${
+              activeJob.jobType === "item" ? "col-span-3" : "col-span-4"
+            } flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-1.5 py-1.5 transition active:scale-[0.97] ${
               nozzle === "narrow"
                 ? "border-sky-600 bg-sky-600 text-white shadow-md shadow-sky-600/25"
                 : "border-slate-200 bg-slate-50 text-slate-800 hover:border-sky-300"
             }`}
           >
             <span className="flex items-center gap-1 text-xs font-extrabold">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path
                   d="M12 20V3M9.5 6.5L12 3L14.5 6.5"
                   stroke="currentColor"
@@ -836,25 +955,29 @@ export function JetWashGame() {
           <button
             type="button"
             onClick={handleSpotGrime}
-            className="col-span-2 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-50 px-1 py-1.5 text-amber-950 transition hover:bg-amber-100 active:scale-[0.96]"
+            className={`${
+              activeJob.jobType === "item" ? "col-span-3 flex-row gap-1" : "col-span-2 flex-col"
+            } flex min-h-[56px] items-center justify-center rounded-2xl border-2 border-amber-300 bg-amber-50 px-1 py-1.5 text-amber-950 transition hover:bg-amber-100 active:scale-[0.96]`}
             aria-label="Highlight remaining grime"
             title="Spot remaining grime"
           >
             <span className="text-base leading-none">◎</span>
-            <span className="mt-0.5 text-[10px] font-extrabold">Spot</span>
+            <span className="text-[10px] font-extrabold">Spot</span>
           </button>
 
-          {/* Reset Surface */}
-          <button
-            type="button"
-            onClick={handleResetJob}
-            className="col-span-2 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 border-slate-200 bg-slate-50 px-1 py-1.5 text-slate-800 transition hover:border-slate-300 active:scale-[0.96]"
-            aria-label="Reset current job"
-            title="Reset job"
-          >
-            <span className="text-base leading-none">↺</span>
-            <span className="mt-0.5 text-[10px] font-extrabold">Reset</span>
-          </button>
+          {/* Reset Surface (on Wall jobs inline; on Item jobs let's keep Reset accessible too) */}
+          {activeJob.jobType === "wall" && (
+            <button
+              type="button"
+              onClick={handleResetJob}
+              className="col-span-2 flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 border-slate-200 bg-slate-50 px-1 py-1.5 text-slate-800 transition hover:border-slate-300 active:scale-[0.96]"
+              aria-label="Reset current job"
+              title="Reset job"
+            >
+              <span className="text-base leading-none">↺</span>
+              <span className="mt-0.5 text-[10px] font-extrabold">Reset</span>
+            </button>
+          )}
         </div>
       </footer>
 

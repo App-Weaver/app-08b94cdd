@@ -80,9 +80,20 @@ export function JobsDrawer({
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
-                Daily Wash · {dailyJob.dailyDateKey}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-600 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+                  Daily · {dailyJob.dailyDateKey}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                    dailyJob.jobType === "item"
+                      ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                      : "border-slate-300 bg-white text-slate-800"
+                  }`}
+                >
+                  {dailyJob.jobType === "item" ? "⬡ 3D Item" : "▦ Wall"}
+                </span>
+              </div>
               {dailyRecord ? (
                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
                   ✓ {formatTime(dailyRecord.bestSeconds)}
@@ -135,16 +146,26 @@ export function JobsDrawer({
                       {!isUnlocked ? "🔒" : record ? "✓" : job.index + 1}
                     </span>
                     <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {job.title}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-bold text-slate-900">{job.title}</p>
+                        <span
+                          className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                            job.jobType === "item"
+                              ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                              : "border-slate-300 bg-slate-100 text-slate-800"
+                          }`}
+                        >
+                          {job.jobType === "item" ? "⬡ 3D Item" : "▦ Wall"}
+                        </span>
                         {isActive && (
-                          <span className="ml-2 rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                          <span className="rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
                             Active
                           </span>
                         )}
-                      </p>
+                      </div>
                       <p className="text-xs font-medium text-slate-600">
-                        {job.client} · {job.location}
+                        {job.client} · {job.itemCategory ? `${job.itemCategory} · ` : ""}
+                        {job.location}
                       </p>
                     </div>
                   </div>
