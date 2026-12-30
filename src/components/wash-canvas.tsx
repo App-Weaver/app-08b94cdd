@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { WashAudioEngine } from "@/lib/audio-engine";
 import type { JobDefinition, NozzleType } from "@/lib/game-data";
 import { GrimeSimulation } from "@/lib/grime-engine";
@@ -72,6 +72,13 @@ export function WashCanvas({
   const spotterUntilRef = useRef(0);
   const hotspotsRef = useRef<Array<{ x: number; y: number; heavy: boolean }>>([]);
   const simRef = useRef<GrimeSimulation | null>(null);
+  const resetZoomRef = useRef<(() => void) | null>(null);
+  const [zoomState, setZoomState] = useState<{ key: string; value: number }>({
+    key: `${job.id}:${resetKey}`,
+    value: 1,
+  });
+  const currentKey = `${job.id}:${resetKey}`;
+  const displayZoom = zoomState.key === currentKey ? zoomState.value : 1;
 
   useEffect(() => {
     if (spotterTrigger === 0) return;
@@ -101,6 +108,44 @@ export function WashCanvas({
     hotspotsRef.current = [];
     spotterUntilRef.current = 0;
 
+    const MIN_ZOOM = 1.0;
+    const MAX_ZOOM = 2.8;
+    let zoom = 1.0;
+    let panX = 0;
+    let panY = 0;
+    let lastReportedZoom = 1;
+
+    const clampPan = () => {
+      const maxPanX = Math.max(0, SURFACE_WIDTH - SURFACE_WIDTH / zoom);
+      const maxPanY = Math.max(0, SURFACE_HEIGHT - SURFACE_HEIGHT / zoom);
+      panX = Math.max(0, Math.min(maxPanX, panX));
+      panY = Math.max(0, Math.min(maxPanY, panY));
+    };
+
+    const reportZoom = () => {
+      const z = Math.round(zoom * 10) / 10;
+      if (Math.abs(z - lastReportedZoom) >= 0.09) {
+        lastReportedZoom = z;
+        setZoomState({ key: `${job.id}:${resetKey}`, value: z });
+      }
+    };
+
+    resetZoomRef.current = () => {
+      zoom = 1.0;
+      panX = 0;
+      panY = 0;
+      lastReportedZoom = 1;
+      setZoomState({ key: `${job.id}:${resetKey}`, value: 1 });
+    };
+
+    const activePointers = new Map<number, { clientX: number; clientY: number }>();
+    let sprayingPointerId: number | null = null;
+    let pinching = false;
+    let blockSprayUntilAllReleased = false;
+    let lastPinchDist = 0;
+    let lastPinchMidX = 0;
+    let lastPinchMidY = 0;
+
     let pointerActive = false;
     let hasInteracted = false;
     let pointerX = SURFACE_WIDTH / 2;
@@ -123,11 +168,24 @@ export function WashCanvas({
 
     const toSurfaceCoords = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
-      const x = ((clientX - rect.left) / Math.max(1, rect.width)) * SURFACE_WIDTH;
-      const y = ((clientY - rect.top) / Math.max(1, rect.height)) * SURFACE_HEIGHT;
+      const viewX = ((clientX - rect.left) / Math.max(1, rect.width)) * SURFACE_WIDTH;
+      const viewY = ((clientY - rect.top) / Math.max(1, rect.height)) * SURFACE_HEIGHT;
+      const x = panX + viewX / zoom;
+      const y = panY + viewY / zoom;
       return {
         x: Math.max(0, Math.min(SURFACE_WIDTH, x)),
         y: Math.max(0, Math.min(SURFACE_HEIGHT, y)),
+      };
+    };
+
+    const getPinchMetrics = () => {
+      const pts = Array.from(activePointers.values());
+      const a = pts[0]!;
+      const b = pts[1]!;
+      return {
+        dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+        midX: (a.clientX + b.clientX) / 2,
+        midY: (a.clientY + b.clientY) / 2,
       };
     };
 
@@ -259,19 +317,73 @@ export function WashCanvas({
       if (completed) return;
       e.preventDefault();
       canvas.setPointerCapture(e.pointerId);
-      const pt = toSurfaceCoords(e.clientX, e.clientY);
+      activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
       hasInteracted = true;
-      pointerActive = true;
-      pointerX = pt.x;
-      pointerY = pt.y;
-      prevX = pt.x;
-      prevY = pt.y;
-      applyAtSegment(pt.x, pt.y, pt.x, pt.y);
+
+      // 2+ fingers immediately cancels spraying and enters pinch-to-zoom + pan
+      if (activePointers.size >= 2) {
+        if (pointerActive) {
+          pointerActive = false;
+          sprayingPointerId = null;
+          audioRef.current?.setSprayState(false, nozzleRef.current, 0);
+        }
+        pinching = true;
+        blockSprayUntilAllReleased = true;
+        const m = getPinchMetrics();
+        lastPinchDist = m.dist;
+        lastPinchMidX = m.midX;
+        lastPinchMidY = m.midY;
+        return;
+      }
+
+      if (!blockSprayUntilAllReleased) {
+        const pt = toSurfaceCoords(e.clientX, e.clientY);
+        sprayingPointerId = e.pointerId;
+        pointerActive = true;
+        pointerX = pt.x;
+        pointerY = pt.y;
+        prevX = pt.x;
+        prevY = pt.y;
+        applyAtSegment(pt.x, pt.y, pt.x, pt.y);
+      }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!pointerActive || completed) return;
+      if (!activePointers.has(e.pointerId)) return;
       e.preventDefault();
+      activePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+      if (pinching && activePointers.size >= 2) {
+        const m = getPinchMetrics();
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(1, rect.width);
+        const h = Math.max(1, rect.height);
+
+        // Anchor zoom around the midpoint between fingers
+        const anchorSurfX = panX + (((lastPinchMidX - rect.left) / w) * SURFACE_WIDTH) / zoom;
+        const anchorSurfY = panY + (((lastPinchMidY - rect.top) / h) * SURFACE_HEIGHT) / zoom;
+
+        if (lastPinchDist > 8 && m.dist > 8) {
+          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * (m.dist / lastPinchDist)));
+          zoom = nextZoom;
+        }
+
+        const newViewX = ((m.midX - rect.left) / w) * SURFACE_WIDTH;
+        const newViewY = ((m.midY - rect.top) / h) * SURFACE_HEIGHT;
+        panX = anchorSurfX - newViewX / zoom;
+        panY = anchorSurfY - newViewY / zoom;
+        clampPan();
+        reportZoom();
+
+        lastPinchDist = m.dist;
+        lastPinchMidX = m.midX;
+        lastPinchMidY = m.midY;
+        return;
+      }
+
+      if (!pointerActive || sprayingPointerId !== e.pointerId || blockSprayUntilAllReleased || completed) {
+        return;
+      }
       const pt = toSurfaceCoords(e.clientX, e.clientY);
       prevX = pointerX;
       prevY = pointerY;
@@ -281,20 +393,50 @@ export function WashCanvas({
     };
 
     const endPointer = (e: PointerEvent) => {
-      if (!pointerActive) return;
-      pointerActive = false;
+      activePointers.delete(e.pointerId);
       try {
         canvas.releasePointerCapture(e.pointerId);
       } catch {
         // ignore
       }
-      audioRef.current?.setSprayState(false, nozzleRef.current, 0);
+      if (sprayingPointerId === e.pointerId) {
+        sprayingPointerId = null;
+        if (pointerActive) {
+          pointerActive = false;
+          audioRef.current?.setSprayState(false, nozzleRef.current, 0);
+        }
+      }
+      if (activePointers.size < 2) {
+        pinching = false;
+        lastPinchDist = 0;
+      }
+      if (activePointers.size === 0) {
+        blockSprayUntilAllReleased = false;
+      }
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      hasInteracted = true;
+      const rect = canvas.getBoundingClientRect();
+      const viewX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * SURFACE_WIDTH;
+      const viewY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * SURFACE_HEIGHT;
+      const anchorX = panX + viewX / zoom;
+      const anchorY = panY + viewY / zoom;
+
+      const factor = Math.exp(-e.deltaY * 0.0018);
+      zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
+      panX = anchorX - viewX / zoom;
+      panY = anchorY - viewY / zoom;
+      clampPan();
+      reportZoom();
     };
 
     canvas.addEventListener("pointerdown", handlePointerDown);
     canvas.addEventListener("pointermove", handlePointerMove);
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", endPointer);
+    canvas.addEventListener("wheel", handleWheel, { passive: false });
 
     let rafId = 0;
 
@@ -314,6 +456,11 @@ export function WashCanvas({
         shakeMag *= 0.72;
       } else {
         shakeMag = 0;
+      }
+
+      if (zoom > 1.001) {
+        ctx.scale(zoom, zoom);
+        ctx.translate(-panX, -panY);
       }
 
       // 1. Clean artwork underneath
@@ -488,6 +635,7 @@ export function WashCanvas({
     };
 
     rafId = requestAnimationFrame(renderFrame);
+    const engineForCleanup = audioRef.current;
 
     return () => {
       cancelAnimationFrame(rafId);
@@ -495,25 +643,38 @@ export function WashCanvas({
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerup", endPointer);
       canvas.removeEventListener("pointercancel", endPointer);
-      const engine = audioRef.current;
-      engine?.setSprayState(false, nozzleRef.current, 0);
+      canvas.removeEventListener("wheel", handleWheel);
+      resetZoomRef.current = null;
+      engineForCleanup?.setSprayState(false, nozzleRef.current, 0);
     };
   }, [job, resetKey, audioRef]);
 
   return (
     <div className="relative flex h-full w-full items-center justify-center">
-      <canvas
-        ref={canvasRef}
-        width={SURFACE_WIDTH}
-        height={SURFACE_HEIGHT}
-        aria-label={`Powerwashing surface for ${job.title}. Drag across the surface to spray away grime.`}
-        className={`max-h-full max-w-full aspect-[3/4] touch-none select-none rounded-2xl border-2 shadow-lg transition-shadow ${
-          isCompleted
-            ? "border-emerald-400 shadow-emerald-500/20"
-            : "border-slate-300 shadow-slate-900/15"
-        }`}
-        style={{ width: "auto", height: "100%" }}
-      />
+      <div className="relative flex h-full max-h-full max-w-full items-center justify-center">
+        <canvas
+          ref={canvasRef}
+          width={SURFACE_WIDTH}
+          height={SURFACE_HEIGHT}
+          aria-label={`Powerwashing surface for ${job.title}. Drag across the surface to spray away grime, or pinch with two fingers to zoom.`}
+          className={`max-h-full max-w-full aspect-[3/4] touch-none select-none rounded-2xl border-2 shadow-lg outline-none transition-shadow [-webkit-tap-highlight-color:transparent] focus:outline-none ${
+            isCompleted
+              ? "border-emerald-400 shadow-emerald-500/20"
+              : "border-slate-300 shadow-slate-900/15"
+          }`}
+          style={{ width: "auto", height: "100%" }}
+        />
+        {displayZoom > 1.05 && (
+          <button
+            type="button"
+            onClick={() => resetZoomRef.current?.()}
+            aria-label="Reset zoom to 1x"
+            className="animate-pop-in absolute right-2.5 top-2.5 z-10 rounded-full border border-slate-700/20 bg-slate-900/80 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur-xs transition active:scale-95 hover:bg-slate-900"
+          >
+            {displayZoom.toFixed(1)}× · Reset
+          </button>
+        )}
+      </div>
     </div>
   );
 }

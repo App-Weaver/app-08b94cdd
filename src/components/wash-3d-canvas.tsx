@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import type { WashAudioEngine } from "@/lib/audio-engine";
 import type { JobDefinition, NozzleType } from "@/lib/game-data";
@@ -87,6 +87,13 @@ export function Wash3DCanvas({
   const spotterUntilRef = useRef(0);
   const spotTargetRef = useRef<THREE.Vector3 | null>(null);
   const simRef = useRef<Item3DSimulation | null>(null);
+  const resetZoomRef = useRef<(() => void) | null>(null);
+  const [zoomState, setZoomState] = useState<{ key: string; value: number }>({
+    key: `${job.id}:${resetKey}`,
+    value: 1,
+  });
+  const currentKey = `${job.id}:${resetKey}`;
+  const displayZoom = zoomState.key === currentKey ? zoomState.value : 1;
 
   useEffect(() => {
     if (spotterTrigger === 0) return;
@@ -166,7 +173,28 @@ export function Wash3DCanvas({
     simRef.current = sim;
     scene.add(sim.root);
 
-    // Initial turntable angle so the 3D depth reads immediately on load
+    // Initial turntable angle & camera zoom distance
+    const DEFAULT_CAM_Z = 5.15;
+    const MIN_CAM_Z = 2.6;
+    const MAX_CAM_Z = 7.6;
+    let camZ = DEFAULT_CAM_Z;
+    let lastPinchDist = 0;
+    let lastReportedZoom = 1;
+
+    const reportZoom = () => {
+      const z = Math.round((DEFAULT_CAM_Z / camZ) * 10) / 10;
+      if (Math.abs(z - lastReportedZoom) >= 0.09) {
+        lastReportedZoom = z;
+        setZoomState({ key: `${job.id}:${resetKey}`, value: z });
+      }
+    };
+
+    resetZoomRef.current = () => {
+      camZ = DEFAULT_CAM_Z;
+      lastReportedZoom = 1;
+      setZoomState({ key: `${job.id}:${resetKey}`, value: 1 });
+    };
+
     let rotY = 0.42;
     let rotX = 0.16;
     sim.root.rotation.set(rotX, rotY, 0);
@@ -421,6 +449,13 @@ export function Wash3DCanvas({
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     };
 
+    const getTwoFingerDistance = () => {
+      const pts = Array.from(activePointers.values());
+      const a = pts[0]!;
+      const b = pts[1]!;
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+
     const stopSpraying = () => {
       if (sprayingPointerId !== null) {
         sprayingPointerId = null;
@@ -440,7 +475,7 @@ export function Wash3DCanvas({
       const pos = getLocalPos(e.clientX, e.clientY);
       activePointers.set(e.pointerId, { x: pos.x, y: pos.y });
 
-      // 2+ fingers ALWAYS cancels spraying immediately and switches to two-finger rotation
+      // 2+ fingers ALWAYS cancels spraying immediately and switches to two-finger rotation + pinch zoom
       if (activePointers.size >= 2) {
         stopSpraying();
         rotatingPointerId = null;
@@ -449,6 +484,7 @@ export function Wash3DCanvas({
         const mid = getTwoFingerMidpoint();
         lastRotateX = mid.x;
         lastRotateY = mid.y;
+        lastPinchDist = getTwoFingerDistance();
         return;
       }
 
@@ -483,12 +519,21 @@ export function Wash3DCanvas({
 
       if (twoFingerRotating && activePointers.size >= 2) {
         const mid = getTwoFingerMidpoint();
+        const dist = getTwoFingerDistance();
         const dx = mid.x - lastRotateX;
         const dy = mid.y - lastRotateY;
         lastRotateX = mid.x;
         lastRotateY = mid.y;
         rotY += dx * 0.013;
         rotX = Math.max(-1.5, Math.min(1.5, rotX + dy * 0.012));
+
+        // Pinch-to-zoom smoothly adjusts camera distance
+        if (lastPinchDist > 8 && dist > 8) {
+          const ratio = lastPinchDist / dist;
+          camZ = Math.max(MIN_CAM_Z, Math.min(MAX_CAM_Z, camZ * ratio));
+          reportZoom();
+        }
+        lastPinchDist = dist;
         return;
       }
 
@@ -528,6 +573,7 @@ export function Wash3DCanvas({
 
       if (activePointers.size < 2) {
         twoFingerRotating = false;
+        lastPinchDist = 0;
       }
 
       // Spraying resumes ONLY on a fresh press after ALL fingers are lifted
@@ -536,12 +582,21 @@ export function Wash3DCanvas({
       }
     };
 
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      hasInteracted = true;
+      const factor = Math.exp(e.deltaY * 0.0018);
+      camZ = Math.max(MIN_CAM_Z, Math.min(MAX_CAM_Z, camZ * factor));
+      reportZoom();
+    };
+
     const handleContextMenu = (e: MouseEvent) => e.preventDefault();
 
     overlayCanvas.addEventListener("pointerdown", handlePointerDown);
     overlayCanvas.addEventListener("pointermove", handlePointerMove);
     overlayCanvas.addEventListener("pointerup", handlePointerEnd);
     overlayCanvas.addEventListener("pointercancel", handlePointerEnd);
+    overlayCanvas.addEventListener("wheel", handleWheel, { passive: false });
     overlayCanvas.addEventListener("contextmenu", handleContextMenu);
 
     let rafId = 0;
@@ -559,13 +614,15 @@ export function Wash3DCanvas({
 
       sim.root.rotation.set(rotX, rotY, 0);
 
+      const baseCamY = 0.35 * (camZ / DEFAULT_CAM_Z);
+      camera.position.z = camZ;
       if (shakeMag > 0.05 && !reducedMotionRef.current) {
         camera.position.x = (Math.random() - 0.5) * shakeMag * 0.012;
-        camera.position.y = 0.35 + (Math.random() - 0.5) * shakeMag * 0.012;
+        camera.position.y = baseCamY + (Math.random() - 0.5) * shakeMag * 0.012;
         shakeMag *= 0.72;
       } else {
         camera.position.x = 0;
-        camera.position.y = 0.35;
+        camera.position.y = baseCamY;
         shakeMag = 0;
       }
 
@@ -744,7 +801,9 @@ export function Wash3DCanvas({
       overlayCanvas.removeEventListener("pointermove", handlePointerMove);
       overlayCanvas.removeEventListener("pointerup", handlePointerEnd);
       overlayCanvas.removeEventListener("pointercancel", handlePointerEnd);
+      overlayCanvas.removeEventListener("wheel", handleWheel);
       overlayCanvas.removeEventListener("contextmenu", handleContextMenu);
+      resetZoomRef.current = null;
       engineForCleanup?.setSprayState(false, nozzleRef.current, 0);
       sim.dispose();
       shadowGeo.dispose();
@@ -772,9 +831,19 @@ export function Wash3DCanvas({
         ref={overlayCanvasRef}
         aria-label={`3D powerwashing item for ${job.title}. Currently in ${
           interactionMode === "spray" ? "Spray" : "Rotate"
-        } mode. Drag to ${interactionMode === "spray" ? "spray grime" : "spin the object"}, or use two fingers to spin anytime.`}
+        } mode. Drag to ${interactionMode === "spray" ? "spray grime" : "spin the object"}, or pinch with two fingers to zoom and spin anytime.`}
         className="absolute inset-0 block h-full w-full touch-none select-none outline-none [-webkit-tap-highlight-color:transparent] focus:outline-none"
       />
+      {Math.abs(displayZoom - 1) >= 0.09 && (
+        <button
+          type="button"
+          onClick={() => resetZoomRef.current?.()}
+          aria-label="Reset zoom to 1x"
+          className="animate-pop-in absolute right-2.5 top-2.5 z-10 rounded-full border border-slate-700/20 bg-slate-900/80 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm backdrop-blur-xs transition active:scale-95 hover:bg-slate-900"
+        >
+          {displayZoom.toFixed(1)}× · Reset
+        </button>
+      )}
     </div>
   );
 }
