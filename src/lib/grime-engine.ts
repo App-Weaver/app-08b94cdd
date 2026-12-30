@@ -115,7 +115,40 @@ export class GrimeSimulation {
   public getPercentClean(): number {
     if (this.totalInitialGrime <= 0) return 100;
     const raw = (1 - this.remainingGrime / this.totalInitialGrime) * 100;
+    if (raw >= 99.5 && !this.isComplete()) return 99.4;
     return Math.max(0, Math.min(100, raw));
+  }
+
+  public isComplete(): boolean {
+    if (this.totalInitialGrime <= 0) return true;
+    const raw = (1 - this.remainingGrime / this.totalInitialGrime) * 100;
+    if (raw < 99.5) return false;
+    // Ensure every region in a 3x4 grid across the wall is at least 96% clean
+    const cols = 3;
+    const rows = 4;
+    const cellW = GRIME_W / cols;
+    const cellH = GRIME_H / rows;
+    for (let r = 0; r < rows; r++) {
+      const y0 = Math.floor(r * cellH);
+      const y1 = Math.floor((r + 1) * cellH);
+      for (let c = 0; c < cols; c++) {
+        const x0 = Math.floor(c * cellW);
+        const x1 = Math.floor((c + 1) * cellW);
+        let rem = 0;
+        let maxPossible = 0;
+        for (let y = y0; y < y1; y++) {
+          const rowOff = y * GRIME_W;
+          for (let x = x0; x < x1; x++) {
+            rem += this.grime[rowOff + x]!;
+            maxPossible += 110;
+          }
+        }
+        if (maxPossible > 0 && (1 - rem / maxPossible) * 100 < 96) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   public applySpraySegment(

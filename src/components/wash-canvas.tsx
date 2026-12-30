@@ -222,7 +222,7 @@ export function WashCanvas({
       const now = performance.now();
       const elapsedSeconds = startedAt ? Math.max(1, Math.round((now - startedAt) / 1000)) : 0;
 
-      if (result.percentClean >= 99.0) {
+      if (sim.isComplete()) {
         completed = true;
         completeAnimStart = now;
         sim.clearAllRemaining();
