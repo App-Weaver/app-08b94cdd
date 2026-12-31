@@ -1,4 +1,5 @@
 import { mulberry32, type JobDefinition, type NozzleType } from "./game-data";
+import type { EdgeCornerStats } from "./precision";
 import { SURFACE_HEIGHT, SURFACE_WIDTH } from "./surface-renderer";
 
 export const GRIME_W = 180;
@@ -15,6 +16,7 @@ export interface SprayResult {
 
 export class GrimeSimulation {
   public readonly grime = new Uint8Array(GRIME_CELLS);
+  private readonly initialGrime = new Uint8Array(GRIME_CELLS);
   public readonly stubborn = new Uint8Array(GRIME_CELLS);
   public readonly soap = new Uint8Array(GRIME_CELLS);
   public readonly initialHeavy = new Uint8Array(GRIME_CELLS);
@@ -109,6 +111,7 @@ export class GrimeSimulation {
 
         const clamped = Math.max(45, Math.min(255, Math.round(val)));
         this.grime[idx] = clamped;
+        this.initialGrime[idx] = clamped;
         this.stubborn[idx] = needsSoap && clamped >= soapThreshold ? 220 : 0;
         this.soap[idx] = 0;
         this.initialHeavy[idx] = clamped >= 155 ? 1 : 0;
@@ -158,6 +161,70 @@ export class GrimeSimulation {
       }
     }
     return true;
+  }
+
+  /**
+   * Measures thoroughness of the 4 corners and 4 outer edges right before
+   * completion wipes the final sliver of remaining grime.
+   */
+  public getEdgeCornerStats(): EdgeCornerStats {
+    const surfacePercent =
+      this.totalInitialGrime > 0
+        ? Math.max(0, Math.min(100, (1 - this.remainingGrime / this.totalInitialGrime) * 100))
+        : 100;
+
+    const cw = 28; // ~15.5% corner width
+    const ch = 34; // ~14.2% corner height
+    const ed = 16; // outer edge strip depth
+
+    const measureRect = (x0: number, y0: number, x1: number, y1: number): number => {
+      let init = 0;
+      let rem = 0;
+      for (let y = y0; y < y1; y++) {
+        const off = y * GRIME_W;
+        for (let x = x0; x < x1; x++) {
+          init += this.initialGrime[off + x]!;
+          rem += this.grime[off + x]!;
+        }
+      }
+      if (init <= 0) return 100;
+      return Math.max(0, Math.min(100, (1 - rem / init) * 100));
+    };
+
+    const corners = [
+      { label: "Top-left corner", pct: measureRect(0, 0, cw, ch) },
+      { label: "Top-right corner", pct: measureRect(GRIME_W - cw, 0, GRIME_W, ch) },
+      { label: "Bottom-left corner", pct: measureRect(0, GRIME_H - ch, cw, GRIME_H) },
+      { label: "Bottom-right corner", pct: measureRect(GRIME_W - cw, GRIME_H - ch, GRIME_W, GRIME_H) },
+    ];
+
+    const edges = [
+      { label: "Top edge", pct: measureRect(cw, 0, GRIME_W - cw, ed) },
+      { label: "Bottom edge", pct: measureRect(cw, GRIME_H - ed, GRIME_W - cw, GRIME_H) },
+      { label: "Left edge", pct: measureRect(0, ch, ed, GRIME_H - ch) },
+      { label: "Right edge", pct: measureRect(GRIME_W - ed, ch, GRIME_W, GRIME_H - ch) },
+    ];
+
+    const avgCorners = corners.reduce((s, c) => s + c.pct, 0) / corners.length;
+    const worstCorner = Math.min(...corners.map((c) => c.pct));
+    const avgEdges = edges.reduce((s, e) => s + e.pct, 0) / edges.length;
+
+    const edgeCornerPercent = Math.max(
+      0,
+      Math.min(100, avgCorners * 0.55 + worstCorner * 0.25 + avgEdges * 0.2),
+    );
+
+    const gaps = [...corners, ...edges]
+      .filter((r) => r.pct < 96)
+      .sort((a, b) => a.pct - b.pct)
+      .slice(0, 3)
+      .map((r) => r.label);
+
+    return {
+      edgeCornerPercent,
+      surfacePercent,
+      gaps,
+    };
   }
 
   public applySpraySegment(

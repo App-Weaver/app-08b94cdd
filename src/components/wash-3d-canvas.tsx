@@ -5,6 +5,7 @@ import * as THREE from "three";
 import type { WashAudioEngine } from "@/lib/audio-engine";
 import type { JobDefinition, NozzleType } from "@/lib/game-data";
 import { Item3DSimulation } from "@/lib/item-grime-engine";
+import { computePrecisionBreakdown, type PrecisionBreakdown } from "@/lib/precision";
 
 export type ItemInteractionMode = "spray" | "rotate";
 
@@ -31,7 +32,11 @@ interface Wash3DCanvasProps {
   audioRef: RefObject<WashAudioEngine | null>;
   isCompleted: boolean;
   onProgress: (percent: number, elapsedSeconds: number, grimeSnapshot?: string) => void;
-  onComplete: (stats: { elapsedSeconds: number; efficiency: number }) => void;
+  onComplete: (stats: {
+    elapsedSeconds: number;
+    efficiency: number;
+    precisionBreakdown: PrecisionBreakdown;
+  }) => void;
 }
 
 const MILESTONES = [25, 50, 75, 90];
@@ -429,6 +434,16 @@ export function Wash3DCanvas({
 
       if (sim.isComplete()) {
         completed = true;
+        // Measure edge/corner/side precision BEFORE wiping final sliver
+        const edgeStats = sim.getEdgeCornerStats();
+        const precisionBreakdown = computePrecisionBreakdown({
+          edgeCornerPercent: edgeStats.edgeCornerPercent,
+          surfacePercent: edgeStats.surfacePercent,
+          sprayFrames,
+          productiveFrames,
+          gaps: edgeStats.gaps,
+          jobType: "item",
+        });
         sim.clearAllRemaining();
         sprayingPointerId = null;
         audioRef.current?.setSprayState(false, activeNozzle, 0);
@@ -443,13 +458,12 @@ export function Wash3DCanvas({
           }
         }
 
-        const efficiency =
-          sprayFrames > 0
-            ? Math.min(100, Math.max(45, Math.round((productiveFrames / sprayFrames) * 100)))
-            : 95;
-
         onProgressRef.current(100, elapsedSeconds);
-        onCompleteRef.current({ elapsedSeconds, efficiency });
+        onCompleteRef.current({
+          elapsedSeconds,
+          efficiency: precisionBreakdown.score,
+          precisionBreakdown,
+        });
         return;
       }
 

@@ -5,6 +5,7 @@ import {
   type JobDefinition,
   type NozzleType,
 } from "./game-data";
+import type { EdgeCornerStats } from "./precision";
 
 export interface WashablePart {
   id: string;
@@ -2057,6 +2058,71 @@ export class Item3DSimulation {
       if (part.surfaceArea >= 0.25 && partClean < 65) return false;
     }
     return true;
+  }
+
+  /**
+   * Measures thoroughness across all 6 sides and small trim/corner parts right
+   * before completion wipes the final sliver of remaining grime.
+   */
+  public getEdgeCornerStats(): EdgeCornerStats {
+    const surfacePercent = this.getRawPercentClean();
+    const faceLabels = [
+      "Right side",
+      "Left side",
+      "Top surface",
+      "Underside",
+      "Front side",
+      "Back side",
+    ];
+
+    const activeFaces: Array<{ label: string; pct: number }> = [];
+    for (let b = 0; b < 6; b++) {
+      if (this.totalFaceInitial[b]! <= 0) continue;
+      activeFaces.push({
+        label: faceLabels[b]!,
+        pct: this.getFacePercentClean(b),
+      });
+    }
+
+    const avgFace =
+      activeFaces.length > 0
+        ? activeFaces.reduce((s, f) => s + f.pct, 0) / activeFaces.length
+        : 100;
+    const worstFace =
+      activeFaces.length > 0 ? Math.min(...activeFaces.map((f) => f.pct)) : 100;
+
+    let detailInit = 0;
+    let detailRem = 0;
+    for (const part of this.parts) {
+      if (part.initialGrimeSum <= 0 || part.surfaceArea >= 0.7) continue;
+      detailInit += part.surfaceArea;
+      detailRem += part.surfaceArea * (part.remainingGrimeSum / part.initialGrimeSum);
+    }
+    const hasDetail = detailInit > 0;
+    const detailPct = hasDetail
+      ? Math.max(0, Math.min(100, (1 - detailRem / detailInit) * 100))
+      : avgFace;
+
+    const edgeCornerPercent = hasDetail
+      ? avgFace * 0.4 + worstFace * 0.3 + detailPct * 0.3
+      : avgFace * 0.55 + worstFace * 0.45;
+
+    const gapCandidates: Array<{ label: string; pct: number }> = activeFaces.filter(
+      (f) => f.pct < 95,
+    );
+    if (hasDetail && detailPct < 93) {
+      gapCandidates.push({ label: "Trim & corner details", pct: detailPct });
+    }
+    const gaps = gapCandidates
+      .sort((a, b) => a.pct - b.pct)
+      .slice(0, 3)
+      .map((g) => g.label);
+
+    return {
+      edgeCornerPercent: Math.max(0, Math.min(100, edgeCornerPercent)),
+      surfacePercent,
+      gaps,
+    };
   }
 
   public applySprayAtUV(

@@ -10,6 +10,65 @@ import {
   type JobRecord,
   type PlayerProgress,
 } from "@/lib/game-data";
+import type { PrecisionBreakdown, PrecisionFactor } from "@/lib/precision";
+
+function sanitizePrecisionBreakdown(raw: unknown): PrecisionBreakdown | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const score = Number(obj.score);
+  const edgeCornerPercent = Number(obj.edgeCornerPercent);
+  const surfacePercent = Number(obj.surfacePercent);
+  const oversprayPercent = Number(obj.oversprayPercent);
+  if (
+    !Number.isFinite(score) ||
+    !Number.isFinite(edgeCornerPercent) ||
+    !Number.isFinite(surfacePercent) ||
+    !Number.isFinite(oversprayPercent) ||
+    !Array.isArray(obj.factors)
+  ) {
+    return undefined;
+  }
+
+  const validIds = new Set(["edges_corners", "surface_finish", "overspray"]);
+  const factors: PrecisionFactor[] = [];
+  for (const item of obj.factors.slice(0, 4)) {
+    if (!item || typeof item !== "object") continue;
+    const f = item as Record<string, unknown>;
+    const id = typeof f.id === "string" && validIds.has(f.id) ? (f.id as PrecisionFactor["id"]) : null;
+    const kind = f.kind === "reward" || f.kind === "deduction" ? f.kind : null;
+    const points = Number(f.points);
+    const maxPoints = Number(f.maxPoints);
+    if (!id || !kind || !Number.isFinite(points) || !Number.isFinite(maxPoints)) continue;
+    factors.push({
+      id,
+      kind,
+      label: typeof f.label === "string" ? f.label.slice(0, 60) : "",
+      points: Math.max(-100, Math.min(100, Math.round(points))),
+      maxPoints: Math.max(0, Math.min(100, Math.round(maxPoints))),
+      statusLabel: typeof f.statusLabel === "string" ? f.statusLabel.slice(0, 24) : "",
+      metricText: typeof f.metricText === "string" ? f.metricText.slice(0, 40) : "",
+      detail: typeof f.detail === "string" ? f.detail.slice(0, 180) : "",
+    });
+  }
+  if (factors.length === 0) return undefined;
+
+  const gaps = Array.isArray(obj.gaps)
+    ? obj.gaps
+        .filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+        .slice(0, 4)
+        .map((g) => g.slice(0, 60))
+    : [];
+
+  return {
+    score: Math.max(1, Math.min(100, Math.round(score))),
+    edgeCornerPercent: Math.max(0, Math.min(100, Math.round(edgeCornerPercent))),
+    surfacePercent: Math.max(0, Math.min(100, Math.round(surfacePercent))),
+    oversprayPercent: Math.max(0, Math.min(100, Math.round(oversprayPercent))),
+    gaps,
+    tip: typeof obj.tip === "string" ? obj.tip.slice(0, 200) : "",
+    factors,
+  };
+}
 
 function sanitizeJobRecordMap(raw: unknown): Record<string, JobRecord> {
   if (!raw || typeof raw !== "object") return {};
@@ -23,6 +82,7 @@ function sanitizeJobRecordMap(raw: unknown): Record<string, JobRecord> {
     const completedAt =
       typeof rec.completedAt === "string" ? rec.completedAt : new Date().toISOString();
     if (!Number.isFinite(bestSeconds) || bestSeconds < 0) continue;
+    const precisionBreakdown = sanitizePrecisionBreakdown(rec.precisionBreakdown);
     result[key] = {
       completedAt,
       bestSeconds: Math.min(36000, Math.max(1, Math.round(bestSeconds))),
@@ -32,6 +92,7 @@ function sanitizeJobRecordMap(raw: unknown): Record<string, JobRecord> {
       completions: Number.isFinite(completions)
         ? Math.min(9999, Math.max(1, Math.round(completions)))
         : 1,
+      ...(precisionBreakdown ? { precisionBreakdown } : {}),
     };
   }
   return result;

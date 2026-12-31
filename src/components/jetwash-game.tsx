@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountModal } from "@/components/account-modal";
 import { JobsDrawer } from "@/components/jobs-drawer";
 import { LeaderboardModal } from "@/components/leaderboard-modal";
+import { PrecisionBreakdownPanel } from "@/components/precision-breakdown-panel";
 import {
   Wash3DCanvas,
   type ItemInteractionMode,
@@ -17,11 +18,13 @@ import {
   mergeProgress,
   STORY_JOBS,
   type JobDefinition,
+  type JobRecord,
   type NozzleType,
   type PlayerProgress,
 } from "@/lib/game-data";
 import { getLocalDateKey, sanitizeDisplayName } from "@/lib/game-validation";
 import { createHubBridge } from "@/lib/hub-bridge";
+import type { PrecisionBreakdown } from "@/lib/precision";
 
 const STORAGE_PROGRESS_KEY = "jetwash_progress_v1";
 const STORAGE_GUEST_ID_KEY = "jetwash_guest_id_v1";
@@ -101,8 +104,10 @@ export function JetWashGame() {
     job: JobDefinition;
     elapsedSeconds: number;
     efficiency: number;
+    precisionBreakdown?: PrecisionBreakdown;
     unlockedNext: JobDefinition | null;
     dailyScore: number | null;
+    fromHistory?: boolean;
   } | null>(null);
 
   const [jobsOpen, setJobsOpen] = useState(false);
@@ -398,7 +403,15 @@ export function JetWashGame() {
   );
 
   const handleJobComplete = useCallback(
-    ({ elapsedSeconds, efficiency }: { elapsedSeconds: number; efficiency: number }) => {
+    ({
+      elapsedSeconds,
+      efficiency,
+      precisionBreakdown,
+    }: {
+      elapsedSeconds: number;
+      efficiency: number;
+      precisionBreakdown: PrecisionBreakdown;
+    }) => {
       const nowIso = new Date().toISOString();
       let unlockedNext: JobDefinition | null = null;
       let dailyScore: number | null = null;
@@ -416,7 +429,8 @@ export function JetWashGame() {
               bestSeconds: existing
                 ? Math.min(existing.bestSeconds, elapsedSeconds)
                 : elapsedSeconds,
-              efficiency: existing ? Math.max(existing.efficiency, efficiency) : efficiency,
+              efficiency,
+              precisionBreakdown,
               completions: (existing?.completions ?? 0) + 1,
             },
           };
@@ -447,7 +461,8 @@ export function JetWashGame() {
               bestSeconds: existing
                 ? Math.min(existing.bestSeconds, elapsedSeconds)
                 : elapsedSeconds,
-              efficiency: existing ? Math.max(existing.efficiency, efficiency) : efficiency,
+              efficiency,
+              precisionBreakdown,
               completions: (existing?.completions ?? 0) + 1,
             },
           },
@@ -507,8 +522,10 @@ export function JetWashGame() {
         job: activeJob,
         elapsedSeconds,
         efficiency,
+        precisionBreakdown,
         unlockedNext,
         dailyScore,
+        fromHistory: false,
       });
     },
     [
@@ -521,6 +538,18 @@ export function JetWashGame() {
       saveProgress,
     ],
   );
+
+  const handleViewCompletedRecord = useCallback((job: JobDefinition, record: JobRecord) => {
+    setCompletionState({
+      job,
+      elapsedSeconds: record.bestSeconds,
+      efficiency: record.efficiency,
+      precisionBreakdown: record.precisionBreakdown,
+      unlockedNext: null,
+      dailyScore: job.isDaily ? computeDailyScore(record.bestSeconds, record.efficiency) : null,
+      fromHistory: true,
+    });
+  }, []);
 
   const handleSaveDisplayName = useCallback(
     async (rawName: string): Promise<string | null> => {
@@ -690,7 +719,7 @@ export function JetWashGame() {
             spotterTrigger={spotterTrigger}
             reducedMotion={reducedMotion}
             audioRef={audioRef}
-            isCompleted={completionState !== null}
+            isCompleted={completionState !== null && !completionState.fromHistory}
             onProgress={handleCanvasProgress}
             onComplete={handleJobComplete}
           />
@@ -702,35 +731,38 @@ export function JetWashGame() {
             spotterTrigger={spotterTrigger}
             reducedMotion={reducedMotion}
             audioRef={audioRef}
-            isCompleted={completionState !== null}
+            isCompleted={completionState !== null && !completionState.fromHistory}
             onProgress={handleCanvasProgress}
             onComplete={handleJobComplete}
           />
         )}
 
-        {/* Job Complete Overlay (1-tap Next Job / Play Again, tap-to-dismiss) */}
+        {/* Job Complete / Saved Result Overlay */}
         {completionState && (
           <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[1.5px]"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-[1.5px]"
             role="dialog"
-            aria-label="Job Complete"
+            aria-modal="true"
+            aria-label={completionState.fromHistory ? "Saved Job Result" : "Job Complete"}
           >
-            <div className="w-full max-w-sm rounded-3xl border-2 border-emerald-400 bg-white p-5 shadow-2xl animate-pop-in">
+            <div className="max-h-[86dvh] w-full max-w-sm overflow-y-auto rounded-3xl border-2 border-emerald-400 bg-white p-4 shadow-2xl animate-pop-in">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-emerald-800">
-                  ✓ 100% Spotless!
+                  {completionState.fromHistory ? "✓ Saved Result" : "✓ 100% Spotless!"}
                 </span>
                 <button
                   type="button"
                   onClick={() => setCompletionState(null)}
                   className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600"
-                  aria-label="Admire clean surface"
+                  aria-label={
+                    completionState.fromHistory ? "Close saved result" : "Admire clean surface"
+                  }
                 >
                   ✕
                 </button>
               </div>
 
-              <h2 className="mt-2.5 text-xl font-extrabold text-slate-900">
+              <h2 className="mt-2 text-lg font-extrabold text-slate-900">
                 {completionState.job.title}
               </h2>
               <p className="mt-1 rounded-xl bg-slate-50 p-2.5 text-xs leading-relaxed font-medium text-slate-700">
@@ -740,95 +772,132 @@ export function JetWashGame() {
                 </span>
               </p>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-center">
+              <div
+                className={`mt-3 grid gap-2 ${
+                  completionState.dailyScore !== null ? "grid-cols-3" : "grid-cols-2"
+                }`}
+              >
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-center">
                   <p className="text-[10px] font-bold uppercase text-slate-500">Wash Time</p>
                   <p className="text-base font-extrabold text-slate-900">
                     {formatTime(completionState.elapsedSeconds)}
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-center">
-                  <p className="text-[10px] font-bold uppercase text-slate-500">
-                    {completionState.dailyScore !== null ? "Daily Score" : "Spray Precision"}
-                  </p>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-center">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Precision</p>
                   <p className="text-base font-extrabold text-sky-700">
-                    {completionState.dailyScore !== null
-                      ? completionState.dailyScore.toLocaleString()
-                      : `${completionState.efficiency}%`}
+                    {completionState.efficiency}%
                   </p>
                 </div>
+                {completionState.dailyScore !== null && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-center">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Daily Score</p>
+                    <p className="text-base font-extrabold text-emerald-700">
+                      {completionState.dailyScore.toLocaleString()}
+                    </p>
+                  </div>
+                )}
               </div>
+
+              {/* Plain-language precision explanation & factor breakdown */}
+              <PrecisionBreakdownPanel
+                efficiency={completionState.efficiency}
+                breakdown={completionState.precisionBreakdown}
+              />
 
               {/* Unfinished Momentum: closest upcoming milestone */}
-              <div className="mt-3 rounded-xl border border-sky-100 bg-sky-50/70 px-3 py-2">
-                <div className="flex items-center justify-between text-[11px] font-bold text-sky-950">
-                  <span>
-                    {completionState.unlockedNext
-                      ? `Unlocked: ${completionState.unlockedNext.title}`
-                      : careerJobsCompleted < STORY_JOBS.length
-                        ? "Neighborhood Story Progress"
-                        : "All Story Jobs Complete!"}
-                  </span>
-                  <span>
-                    {careerJobsCompleted}/{STORY_JOBS.length}
-                  </span>
+              {!completionState.fromHistory && (
+                <div className="mt-3 rounded-xl border border-sky-100 bg-sky-50/70 px-3 py-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-sky-950">
+                    <span>
+                      {completionState.unlockedNext
+                        ? `Unlocked: ${completionState.unlockedNext.title}`
+                        : careerJobsCompleted < STORY_JOBS.length
+                          ? "Neighborhood Story Progress"
+                          : "All Story Jobs Complete!"}
+                    </span>
+                    <span>
+                      {careerJobsCompleted}/{STORY_JOBS.length}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-sky-200">
+                    <div
+                      className="h-full rounded-full bg-sky-600 transition-all motion-reduce:transition-none"
+                      style={{ width: `${(careerJobsCompleted / STORY_JOBS.length) * 100}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-sky-200">
-                  <div
-                    className="h-full rounded-full bg-sky-600 transition-all"
-                    style={{ width: `${(careerJobsCompleted / STORY_JOBS.length) * 100}%` }}
-                  />
-                </div>
-              </div>
+              )}
 
-              <div className="mt-4 flex flex-col gap-2">
-                {nextStoryJob && !activeJob.isDaily ? (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectJob(nextStoryJob)}
-                    className="min-h-[48px] w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white shadow-md shadow-sky-600/25 transition hover:bg-sky-700 active:scale-[0.98]"
-                  >
-                    Next Job: {nextStoryJob.title} →
-                  </button>
+              <div className="mt-3.5 flex flex-col gap-2">
+                {completionState.fromHistory ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectJob(completionState.job)}
+                      className="min-h-[46px] w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white shadow-md shadow-sky-600/25 transition hover:bg-sky-700 active:scale-[0.98]"
+                    >
+                      Replay {completionState.job.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompletionState(null)}
+                      className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-95"
+                    >
+                      Close
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handleResetJob}
-                    className="min-h-[48px] w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white shadow-md shadow-sky-600/25 transition hover:bg-sky-700 active:scale-[0.98]"
-                  >
-                    Play Again
-                  </button>
-                )}
+                  <>
+                    {nextStoryJob && !activeJob.isDaily ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectJob(nextStoryJob)}
+                        className="min-h-[48px] w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white shadow-md shadow-sky-600/25 transition hover:bg-sky-700 active:scale-[0.98]"
+                      >
+                        Next Job: {nextStoryJob.title} →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleResetJob}
+                        className="min-h-[48px] w-full rounded-2xl bg-sky-600 px-4 text-sm font-extrabold text-white shadow-md shadow-sky-600/25 transition hover:bg-sky-700 active:scale-[0.98]"
+                      >
+                        Play Again
+                      </button>
+                    )}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLeaderboardTab(activeJob.isDaily ? "daily" : "career");
-                      setLeaderboardOpen(true);
-                    }}
-                    className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-95"
-                  >
-                    🏆 Leaderboard
-                  </button>
-                  {!activeJob.isDaily ? (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectJob(dailyJob)}
-                      className="min-h-[44px] rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 transition hover:bg-sky-100 active:scale-95"
-                    >
-                      ★ Daily Wash
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setJobsOpen(true)}
-                      className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-95"
-                    >
-                      All Jobs
-                    </button>
-                  )}
-                </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLeaderboardTab(activeJob.isDaily ? "daily" : "career");
+                          setLeaderboardOpen(true);
+                        }}
+                        className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-95"
+                      >
+                        🏆 Leaderboard
+                      </button>
+                      {!activeJob.isDaily ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectJob(dailyJob)}
+                          className="min-h-[44px] rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 transition hover:bg-sky-100 active:scale-95"
+                        >
+                          ★ Daily Wash
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setJobsOpen(true)}
+                          className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-95"
+                        >
+                          All Jobs
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1028,6 +1097,7 @@ export function JetWashGame() {
         activeJobId={activeJob.id}
         dailyJob={dailyJob}
         onSelectJob={handleSelectJob}
+        onViewRecord={handleViewCompletedRecord}
       />
 
       {leaderboardOpen && (

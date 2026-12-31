@@ -1,3 +1,5 @@
+import type { PrecisionBreakdown } from "./precision";
+
 export type NozzleType = "fan" | "narrow" | "soap";
 
 export type JobType = "wall" | "item";
@@ -76,6 +78,8 @@ export interface JobRecord {
   bestSeconds: number;
   efficiency: number; // 1 - 100
   completions: number;
+  /** Detailed precision breakdown saved on completion (undefined for legacy pre-update scores) */
+  precisionBreakdown?: PrecisionBreakdown;
 }
 
 export interface InProgressRecord {
@@ -870,12 +874,23 @@ export function mergeProgress(a: PlayerProgress, b: PlayerProgress): PlayerProgr
     if (!existing) {
       completedJobs[jobId] = rec;
     } else {
+      const pickIncomingPrecision =
+        rec.completedAt > existing.completedAt
+          ? Boolean(rec.precisionBreakdown) || !existing.precisionBreakdown
+          : !existing.precisionBreakdown && Boolean(rec.precisionBreakdown);
       completedJobs[jobId] = {
         completedAt:
           rec.completedAt > existing.completedAt ? rec.completedAt : existing.completedAt,
         bestSeconds: Math.min(existing.bestSeconds, rec.bestSeconds),
-        efficiency: Math.max(existing.efficiency, rec.efficiency),
+        efficiency: pickIncomingPrecision ? rec.efficiency : existing.efficiency,
         completions: Math.max(existing.completions, rec.completions),
+        ...(pickIncomingPrecision
+          ? rec.precisionBreakdown
+            ? { precisionBreakdown: rec.precisionBreakdown }
+            : {}
+          : existing.precisionBreakdown
+            ? { precisionBreakdown: existing.precisionBreakdown }
+            : {}),
       };
     }
   }
@@ -886,12 +901,23 @@ export function mergeProgress(a: PlayerProgress, b: PlayerProgress): PlayerProgr
     if (!existing) {
       dailyCompleted[dateKey] = rec;
     } else {
+      const pickIncomingPrecision =
+        rec.completedAt > existing.completedAt
+          ? Boolean(rec.precisionBreakdown) || !existing.precisionBreakdown
+          : !existing.precisionBreakdown && Boolean(rec.precisionBreakdown);
       dailyCompleted[dateKey] = {
         completedAt:
           rec.completedAt > existing.completedAt ? rec.completedAt : existing.completedAt,
         bestSeconds: Math.min(existing.bestSeconds, rec.bestSeconds),
-        efficiency: Math.max(existing.efficiency, rec.efficiency),
+        efficiency: pickIncomingPrecision ? rec.efficiency : existing.efficiency,
         completions: Math.max(existing.completions, rec.completions),
+        ...(pickIncomingPrecision
+          ? rec.precisionBreakdown
+            ? { precisionBreakdown: rec.precisionBreakdown }
+            : {}
+          : existing.precisionBreakdown
+            ? { precisionBreakdown: existing.precisionBreakdown }
+            : {}),
       };
     }
   }
