@@ -1,4 +1,4 @@
-export type NozzleType = "fan" | "narrow";
+export type NozzleType = "fan" | "narrow" | "soap";
 
 export type JobType = "wall" | "item";
 
@@ -26,7 +26,9 @@ export type ItemSubject =
   | "foodtruck"
   | "gumball"
   | "dino"
-  | "fountain";
+  | "fountain"
+  | "tugboat"
+  | "locomotive";
 
 export type ItemCategory = "Everyday Object" | "Vehicle" | "Statue & Monument";
 
@@ -59,7 +61,11 @@ export interface JobDefinition {
   brief: string;
   completionQuote: string;
   difficulty: "Light" | "Medium" | "Heavy" | "Deep Clean";
-  heavyRatio: number; // 0.15 - 0.55 proportion of stubborn grime
+  heavyRatio: number; // 0.15 - 0.65 proportion of stubborn grime
+  /** When true, thick baked-on grime layers resist plain water until pre-treated with Soap Foam */
+  requiresSoap?: boolean;
+  /** Proportion (0.25 - 0.60) of thick caked patches requiring soap foam */
+  soapRatio?: number;
   seed: number;
   isDaily?: boolean;
   dailyDateKey?: string;
@@ -540,10 +546,12 @@ export const STORY_JOBS: JobDefinition[] = [
     grimeColor: [108, 96, 78],
     heavyGrimeColor: [64, 52, 38],
     accentColor: "#F59E0B",
-    brief: "Festival weekend left our mango-yellow taco truck coated in dust! Blast the serving awning, rooftop sign, and all four wheels.",
+    brief: "Festival weekend left our mango-yellow taco truck coated in stubborn kitchen grease! Coat the dark grease patches with Soap Foam first, then rinse clean.",
     completionQuote: "¡Qué brillo! The sunniest food truck on the pier is open for lunch!",
     difficulty: "Heavy",
-    heavyRatio: 0.44,
+    heavyRatio: 0.46,
+    requiresSoap: true,
+    soapRatio: 0.34,
     seed: 9817,
   },
   {
@@ -562,14 +570,16 @@ export const STORY_JOBS: JobDefinition[] = [
       pixelRatioCap: 1.75,
       cleanTargetPercent: 96.0,
     },
-    grimeLabel: "Park Moss & Mud",
+    grimeLabel: "Baked Tree Sap & Moss",
     grimeColor: [96, 102, 80],
     heavyGrimeColor: [50, 62, 42],
     accentColor: "#16A34A",
-    brief: "Our beloved emerald T-Rex lawn sculpture is buried under moss. Spin 360° to wash its tail, dorsal plates, and sandstone plinth!",
+    brief: "Years of thick pine sap and mud hardened onto Rex! Lather the stubborn tar-like patches with Soap Foam before rinsing every side.",
     completionQuote: "Roaringly spotless! The field-trip kids are going to cheer when they see Rex gleaming.",
     difficulty: "Heavy",
-    heavyRatio: 0.48,
+    heavyRatio: 0.5,
+    requiresSoap: true,
+    soapRatio: 0.38,
     seed: 10243,
   },
   {
@@ -592,11 +602,109 @@ export const STORY_JOBS: JobDefinition[] = [
     grimeColor: [92, 104, 96],
     heavyGrimeColor: [46, 62, 54],
     accentColor: "#0284C7",
-    brief: "The crown jewel of Civic Plaza! Strip the mineral scale off every marble tier, turquoise basin, and the brass spire.",
+    brief: "Thick mineral crust has locked onto Civic Plaza's marble tiers! Dissolve the hardened scale with Soap Foam first, then blast it sparkling.",
     completionQuote: "Magnificent! Every marble tier sparkles in the sun—JetWash Co. is officially a town legend!",
     difficulty: "Deep Clean",
     heavyRatio: 0.54,
+    requiresSoap: true,
+    soapRatio: 0.42,
     seed: 10711,
+  },
+  {
+    id: "garage_pit",
+    index: 22,
+    jobType: "wall",
+    title: "Garage Grease Bay",
+    client: "Mechanic Sal",
+    location: "88 Axle Way",
+    theme: "skate",
+    grimeLabel: "Baked Motor Oil & Tar",
+    grimeColor: [78, 74, 70],
+    heavyGrimeColor: [32, 30, 34],
+    accentColor: "#EA580C",
+    brief: "Decades of burnt motor oil won't budge with plain water! Coat every slick dark patch with Soap Foam to break the grease, then rinse.",
+    completionQuote: "I forgot these bay tiles were even painted! That soap degreaser worked miracles.",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.58,
+    requiresSoap: true,
+    soapRatio: 0.48,
+    seed: 11213,
+  },
+  {
+    id: "tugboat",
+    index: 23,
+    jobType: "item",
+    title: "Harbor Diesel Tugboat",
+    client: "Captain Briggs",
+    location: "Pier 9 Drydock",
+    theme: "clock",
+    itemSubject: "tugboat",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.2,
+    },
+    grimeLabel: "Diesel Soot & Marine Tar",
+    grimeColor: [84, 88, 92],
+    heavyGrimeColor: [34, 38, 42],
+    accentColor: "#DC2626",
+    brief: "Heavy diesel soot and barnacle tar coated our tugboat from keel to smokestack! Pre-treat with Soap Foam on all sides—don't forget the hull bottom!",
+    completionQuote: "Shipshape and gleaming! She looks ready for her maiden voyage all over again.",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.58,
+    requiresSoap: true,
+    soapRatio: 0.46,
+    seed: 11827,
+  },
+  {
+    id: "locomotive",
+    index: 24,
+    jobType: "item",
+    title: "Heritage Steam Engine",
+    client: "Curator Owen",
+    location: "Railroad Museum Yard",
+    theme: "bakery",
+    itemSubject: "locomotive",
+    itemCategory: "Vehicle",
+    itemFidelity: {
+      grimeResolution: 54,
+      geometrySegments: 16,
+      pixelRatioCap: 1.75,
+      cleanTargetPercent: 96.2,
+    },
+    grimeLabel: "Coal Tar & Boiler Soot",
+    grimeColor: [74, 72, 70],
+    heavyGrimeColor: [28, 26, 28],
+    accentColor: "#B91C1C",
+    brief: "Our prized vintage locomotive is crusted in baked coal tar! Foam down the boiler, cowcatcher, cab, wheels, and undercarriage before rinsing.",
+    completionQuote: "All aboard! That brass bell and crimson cab shine like it's 1924 again!",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.62,
+    requiresSoap: true,
+    soapRatio: 0.52,
+    seed: 12451,
+  },
+  {
+    id: "foundry_wall",
+    index: 25,
+    jobType: "wall",
+    title: "Old Foundry Smelter Wall",
+    client: "Architect Vera",
+    location: "Ironworks District",
+    theme: "bakery",
+    grimeLabel: "Furnace Soot & Slag",
+    grimeColor: [72, 68, 66],
+    heavyGrimeColor: [26, 24, 28],
+    accentColor: "#9333EA",
+    brief: "The ultimate Deep Clean! A century of hardened furnace soot coats these heritage bricks. Lather thoroughly with Soap Foam, then blast every last corner.",
+    completionQuote: "Unbelievable restoration—the whole Ironworks landmark glows! You've mastered JetWash Co.",
+    difficulty: "Deep Clean",
+    heavyRatio: 0.65,
+    requiresSoap: true,
+    soapRatio: 0.56,
+    seed: 13099,
   },
 ];
 
@@ -631,6 +739,8 @@ const DAILY_ITEM_SUBJECTS: Array<{
   { subject: "foodtruck", category: "Vehicle", title: "Harbor Sunny Taco Truck", accent: "#F59E0B" },
   { subject: "dino", category: "Statue & Monument", title: "Science Park T-Rex", accent: "#16A34A" },
   { subject: "fountain", category: "Statue & Monument", title: "Civic Plaza Fountain", accent: "#0284C7" },
+  { subject: "tugboat", category: "Vehicle", title: "Pier 9 Harbor Tugboat", accent: "#DC2626" },
+  { subject: "locomotive", category: "Vehicle", title: "Heritage Steam Engine", accent: "#B91C1C" },
 ];
 
 const DAILY_TITLES = [

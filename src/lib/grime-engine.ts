@@ -8,11 +8,15 @@ export const GRIME_CELLS = GRIME_W * GRIME_H;
 export interface SprayResult {
   grimeRemoved: number;
   heavyBreakthrough: boolean;
+  needsSoapHit?: boolean;
+  soapApplied?: number;
   percentClean: number;
 }
 
 export class GrimeSimulation {
   public readonly grime = new Uint8Array(GRIME_CELLS);
+  public readonly stubborn = new Uint8Array(GRIME_CELLS);
+  public readonly soap = new Uint8Array(GRIME_CELLS);
   public readonly initialHeavy = new Uint8Array(GRIME_CELLS);
   public readonly noisePattern = new Uint8Array(GRIME_CELLS);
   public readonly canvas: HTMLCanvasElement;
@@ -67,6 +71,9 @@ export class GrimeSimulation {
       });
     }
 
+    const needsSoap = Boolean(job.requiresSoap);
+    const soapThreshold = Math.round(170 - (job.soapRatio ?? 0.4) * 55);
+
     let total = 0;
     for (let y = 0; y < GRIME_H; y++) {
       for (let x = 0; x < GRIME_W; x++) {
@@ -102,6 +109,8 @@ export class GrimeSimulation {
 
         const clamped = Math.max(45, Math.min(255, Math.round(val)));
         this.grime[idx] = clamped;
+        this.stubborn[idx] = needsSoap && clamped >= soapThreshold ? 220 : 0;
+        this.soap[idx] = 0;
         this.initialHeavy[idx] = clamped >= 155 ? 1 : 0;
         total += clamped;
       }
@@ -166,12 +175,12 @@ export class GrimeSimulation {
     const gx1 = surfX1 * scaleX;
     const gy1 = surfY1 * scaleY;
 
-    const radiusX = nozzle === "fan" ? 16 : 6;
-    const radiusY = nozzle === "fan" ? 8 : 6;
+    const radiusX = nozzle === "fan" ? 16 : nozzle === "soap" ? 18 : 6;
+    const radiusY = nozzle === "fan" ? 8 : nozzle === "soap" ? 11 : 6;
     const maxR = Math.max(radiusX, radiusY);
 
     const dist = Math.hypot(gx1 - gx0, gy1 - gy0);
-    const stepSize = nozzle === "fan" ? 3 : 1.8;
+    const stepSize = nozzle === "narrow" ? 1.8 : 3;
     const steps = Math.max(1, Math.ceil(dist / stepSize));
 
     let minX = GRIME_W;
@@ -179,7 +188,10 @@ export class GrimeSimulation {
     let maxX = -1;
     let maxY = -1;
     let grimeRemoved = 0;
+    let soapApplied = 0;
+    let needsSoapHits = 0;
     let heavyClearedCount = 0;
+    let dirtyVisual = false;
 
     for (let s = 0; s <= steps; s++) {
       const t = steps === 0 ? 1 : s / steps;
@@ -208,16 +220,55 @@ export class GrimeSimulation {
 
           const idx = rowOffset + x;
           const current = this.grime[idx]!;
-          if (current === 0) continue;
+          const curSoap = this.soap[idx]!;
+          if (current === 0 && curSoap === 0) continue;
 
           const falloff = 1 - d2 * 0.72;
+
+          if (nozzle === "soap") {
+            if (current === 0) continue;
+            // Soap Foam dissolves stubborn tar/grease armor and leaves bubbly lather ready to rinse
+            const prevStubborn = this.stubborn[idx]!;
+            if (prevStubborn > 0) {
+              const nextStubborn = Math.max(0, prevStubborn - Math.round(190 * falloff));
+              if (nextStubborn < prevStubborn) {
+                this.stubborn[idx] = nextStubborn;
+                if (prevStubborn > 20 && nextStubborn <= 20) heavyClearedCount++;
+                dirtyVisual = true;
+              }
+            }
+            const nextSoap = Math.min(255, curSoap + Math.round(150 * falloff));
+            if (nextSoap > curSoap) {
+              this.soap[idx] = nextSoap;
+              soapApplied += nextSoap - curSoap;
+              dirtyVisual = true;
+            }
+            continue;
+          }
+
+          // Water nozzles (fan / narrow): stubborn grime resists plain water until dissolved by Soap!
+          if (this.stubborn[idx]! > 20) {
+            needsSoapHits++;
+            continue;
+          }
+
+          // Rinse away any soap foam coating
+          if (curSoap > 0) {
+            const nextSoap = Math.max(0, curSoap - Math.round(180 * falloff));
+            if (nextSoap !== curSoap) {
+              this.soap[idx] = nextSoap;
+              dirtyVisual = true;
+            }
+          }
+
+          if (current === 0) continue;
+
+          const soapBoost = curSoap > 25 ? 2.1 : 1.0;
           let power: number;
           if (nozzle === "narrow") {
-            // High-pressure narrow jet slices cleanly through stubborn grime
-            power = 128 * falloff;
+            power = 128 * falloff * soapBoost;
           } else {
-            // Wide fan sweeps light dust fast, but needs multiple passes on thick caked grime
-            power = current > 145 ? 13 * falloff : 46 * falloff;
+            power = (current > 145 ? 13 : 46) * falloff * soapBoost;
           }
 
           const next = current <= power + 4 ? 0 : Math.round(current - power);
@@ -227,14 +278,16 @@ export class GrimeSimulation {
               heavyClearedCount++;
             }
             this.grime[idx] = next;
+            if (next === 0) this.soap[idx] = 0;
             this.remainingGrime -= diff;
             grimeRemoved += diff;
+            dirtyVisual = true;
           }
         }
       }
     }
 
-    if (grimeRemoved > 0 && maxX >= minX && maxY >= minY) {
+    if (dirtyVisual && maxX >= minX && maxY >= minY) {
       this.rebuildRect(
         Math.max(0, minX - 1),
         Math.max(0, minY - 1),
@@ -248,6 +301,8 @@ export class GrimeSimulation {
 
     return {
       grimeRemoved,
+      soapApplied,
+      needsSoapHit: needsSoapHits >= 4,
       heavyBreakthrough: heavyClearedCount >= Math.max(4, maxR * 0.4),
       percentClean: this.getPercentClean(),
     };
@@ -255,6 +310,8 @@ export class GrimeSimulation {
 
   public clearAllRemaining(): void {
     this.grime.fill(0);
+    this.stubborn.fill(0);
+    this.soap.fill(0);
     this.remainingGrime = 0;
     this.rebuildRect(0, 0, GRIME_W - 1, GRIME_H - 1);
   }
@@ -310,9 +367,11 @@ export class GrimeSimulation {
       for (let x = x0; x <= x1; x++) {
         const idx = rowOffset + x;
         const val = this.grime[idx]!;
+        const soapVal = this.soap[idx]!;
+        const stubVal = this.stubborn[idx]!;
         const p = idx * 4;
 
-        if (val === 0) {
+        if (val === 0 && soapVal === 0) {
           data[p + 3] = 0;
           continue;
         }
@@ -323,15 +382,30 @@ export class GrimeSimulation {
         // Color-independent subtle diagonal stipple texture on grime so dirt vs clean
         // is visually distinct by luminance & texture, not just hue
         const hatch = (x + y) % 5 === 0 ? -12 : (x - y) % 7 === 0 ? 8 : 0;
-        const heavyDot =
-          val >= 155 && x % 4 === 0 && y % 4 === 0 ? -24 : 0;
+        const heavyDot = val >= 155 && x % 4 === 0 && y % 4 === 0 ? -24 : 0;
 
-        const r = lr + (hr - lr) * heavyFactor + grain + hatch + heavyDot;
-        const g = lg + (hg - lg) * heavyFactor + grain + hatch + heavyDot;
-        const b = lb + (hb - lb) * heavyFactor + grain + hatch + heavyDot;
+        let r = lr + (hr - lr) * heavyFactor + grain + hatch + heavyDot;
+        let g = lg + (hg - lg) * heavyFactor + grain + hatch + heavyDot;
+        let b = lb + (hb - lb) * heavyFactor + grain + hatch + heavyDot;
 
-        // Alpha visibly thins as grime value drops from 255 -> 1
-        const alpha = Math.min(246, Math.max(38, Math.round(48 + (val / 255) * 202)));
+        // Hardened stubborn grime renders darker with a glossy tar crosshatch cue
+        if (stubVal > 20) {
+          const tarCross = (x + y) % 4 === 0 || (x - y + 400) % 4 === 0 ? -18 : 10;
+          r = r * 0.58 + tarCross;
+          g = g * 0.54 + tarCross;
+          b = b * 0.62 + tarCross;
+        }
+
+        // Frothy white/lilac soap foam coat with bubble highlights
+        let alpha = Math.min(246, Math.max(38, Math.round(48 + (val / 255) * 202)));
+        if (soapVal > 0) {
+          const foamMix = Math.min(0.78, (soapVal / 255) * 0.72);
+          const bubbleHighlight = (x * 3 + y * 5) % 11 === 0 ? 18 : 0;
+          r = r * (1 - foamMix) + (242 + bubbleHighlight) * foamMix;
+          g = g * (1 - foamMix) + (236 + bubbleHighlight) * foamMix;
+          b = b * (1 - foamMix) + (255) * foamMix;
+          alpha = Math.max(alpha, Math.round(95 + (soapVal / 255) * 135));
+        }
 
         data[p] = Math.max(0, Math.min(255, Math.round(r)));
         data[p + 1] = Math.max(0, Math.min(255, Math.round(g)));

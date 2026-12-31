@@ -157,6 +157,7 @@ export function WashCanvas({
     let completed = false;
     let completeAnimStart = 0;
     let shakeMag = 0;
+    let soapHintUntil = 0;
     let lastMilestoneIdx = -1;
     let lastProgressReportAt = 0;
 
@@ -204,19 +205,24 @@ export function WashCanvas({
         const angle = Math.random() * Math.PI * 2;
         const speed = activeNozzle === "narrow" ? 1.8 + Math.random() * 3.2 : 1.1 + Math.random() * 2.2;
         const isGrimeFleck = grimeRemoved > 40 && i === 0;
+        const isSoap = activeNozzle === "soap";
         particles.push({
-          x: x + (Math.random() - 0.5) * (activeNozzle === "fan" ? 26 : 8),
+          x: x + (Math.random() - 0.5) * (activeNozzle === "narrow" ? 8 : 28),
           y: y + (Math.random() - 0.5) * 10,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 0.8,
+          vx: Math.cos(angle) * (isSoap ? speed * 0.6 : speed),
+          vy: Math.sin(angle) * (isSoap ? speed * 0.6 : speed) - (isSoap ? 1.1 : 0.8),
           life: 0,
-          maxLife: 14 + Math.random() * 14,
-          size: isGrimeFleck ? 2.6 + Math.random() * 2 : 1.8 + Math.random() * 2.2,
-          color: isGrimeFleck
-            ? `rgba(${gr},${gg},${gb},0.85)`
-            : i % 2 === 0
-              ? "rgba(224,242,254,0.9)"
-              : "rgba(56,189,248,0.85)",
+          maxLife: isSoap ? 22 + Math.random() * 14 : 14 + Math.random() * 14,
+          size: isSoap ? 3.2 + Math.random() * 1.8 : isGrimeFleck ? 2.6 + Math.random() * 2 : 1.8 + Math.random() * 2.2,
+          color: isSoap
+            ? i % 2 === 0
+              ? "rgba(255,255,255,0.92)"
+              : "rgba(216,180,254,0.88)"
+            : isGrimeFleck
+              ? `rgba(${gr},${gg},${gb},0.85)`
+              : i % 2 === 0
+                ? "rgba(224,242,254,0.9)"
+                : "rgba(56,189,248,0.85)",
         });
       }
     };
@@ -247,8 +253,11 @@ export function WashCanvas({
       const activeNozzle = nozzleRef.current;
       const result = sim.applySpraySegment(x0, y0, x1, y1, activeNozzle);
 
-      if (result.grimeRemoved > 0) {
+      if (result.grimeRemoved > 0 || (result.soapApplied ?? 0) > 0) {
         productiveFrames++;
+      }
+      if (result.needsSoapHit && result.grimeRemoved === 0 && activeNozzle !== "soap") {
+        soapHintUntil = performance.now() + 1700;
       }
 
       const intensity = Math.min(1, result.grimeRemoved / 2500);
@@ -539,19 +548,24 @@ export function WashCanvas({
         ctx.restore();
       }
 
-      // 5. Active water spray beam & nozzle tip
+      // 5. Active water / soap spray beam & nozzle tip
       if (pointerActive && !completed) {
         const activeNozzle = nozzleRef.current;
         const originX = SURFACE_WIDTH * 0.5 + (pointerX - SURFACE_WIDTH * 0.5) * 0.25;
         const originY = SURFACE_HEIGHT + 34;
 
         ctx.save();
-        // Water spray cone from wand toward pointer
-        const spread = activeNozzle === "fan" ? 32 : 9;
+        const spread = activeNozzle === "fan" ? 32 : activeNozzle === "soap" ? 38 : 9;
         const grad = ctx.createLinearGradient(originX, originY, pointerX, pointerY);
-        grad.addColorStop(0, "rgba(14, 165, 233, 0.7)");
-        grad.addColorStop(0.6, "rgba(186, 230, 253, 0.55)");
-        grad.addColorStop(1, "rgba(255, 255, 255, 0.85)");
+        if (activeNozzle === "soap") {
+          grad.addColorStop(0, "rgba(168, 85, 247, 0.58)");
+          grad.addColorStop(0.55, "rgba(233, 213, 255, 0.68)");
+          grad.addColorStop(1, "rgba(255, 255, 255, 0.92)");
+        } else {
+          grad.addColorStop(0, "rgba(14, 165, 233, 0.7)");
+          grad.addColorStop(0.6, "rgba(186, 230, 253, 0.55)");
+          grad.addColorStop(1, "rgba(255, 255, 255, 0.85)");
+        }
 
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -631,6 +645,29 @@ export function WashCanvas({
       }
 
       ctx.restore();
+
+      // Un-zoomed overlay hint if plain water hits soap-required grime
+      if (now < soapHintUntil && !completed) {
+        ctx.save();
+        const cx = SURFACE_WIDTH * 0.5;
+        const cy = 34;
+        const pillW = 248;
+        const pillH = 34;
+        ctx.fillStyle = "rgba(88, 28, 135, 0.92)";
+        ctx.beginPath();
+        ctx.roundRect(cx - pillW / 2, cy - pillH / 2, pillW, pillH, 17);
+        ctx.fill();
+        ctx.strokeStyle = "#E9D5FF";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "700 13px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Thick grime · Coat with Soap first!", cx, cy + 0.5);
+        ctx.restore();
+      }
+
       rafId = requestAnimationFrame(renderFrame);
     };
 

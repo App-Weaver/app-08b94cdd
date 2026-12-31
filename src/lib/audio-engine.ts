@@ -79,10 +79,10 @@ export class WashAudioEngine {
       return;
     }
 
-    const baseFreq = nozzle === "narrow" ? 2650 : 1280;
+    const baseFreq = nozzle === "narrow" ? 2650 : nozzle === "soap" ? 860 : 1280;
     const freqBoost = Math.min(900, cleaningIntensity * 650);
-    const targetQ = nozzle === "narrow" ? 2.1 : 0.75;
-    const targetGain = nozzle === "narrow" ? 0.16 : 0.13;
+    const targetQ = nozzle === "narrow" ? 2.1 : nozzle === "soap" ? 1.2 : 0.75;
+    const targetGain = nozzle === "narrow" ? 0.16 : nozzle === "soap" ? 0.11 : 0.13;
 
     this.filter.frequency.setTargetAtTime(baseFreq + freqBoost, now, 0.05);
     this.filter.Q.setTargetAtTime(targetQ, now, 0.05);
@@ -98,8 +98,10 @@ export class WashAudioEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(nozzle === "narrow" ? 620 : 420, now);
-    osc.frequency.exponentialRampToValueAtTime(nozzle === "narrow" ? 980 : 300, now + 0.06);
+    const startFreq = nozzle === "narrow" ? 620 : nozzle === "soap" ? 340 : 420;
+    const endFreq = nozzle === "narrow" ? 980 : nozzle === "soap" ? 540 : 300;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.06);
 
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);

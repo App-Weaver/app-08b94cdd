@@ -157,6 +157,11 @@ export function JobsDrawer({
                         >
                           {job.jobType === "item" ? "⬡ 3D Item" : "▦ Wall"}
                         </span>
+                        {job.requiresSoap && (
+                          <span className="inline-flex items-center gap-0.5 rounded-md border border-purple-300 bg-purple-50 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-purple-900">
+                            Soap
+                          </span>
+                        )}
                         {isActive && (
                           <span className="rounded-md bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
                             Active

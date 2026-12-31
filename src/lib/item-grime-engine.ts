@@ -18,6 +18,8 @@ export interface WashablePart {
   wrapU: boolean;
   cleanRgb: [number, number, number];
   grime: Uint8Array;
+  stubborn: Uint8Array;
+  soap: Uint8Array;
   reachable: Uint8Array;
   noise: Uint8Array;
   initialGrimeSum: number;
@@ -31,6 +33,8 @@ export interface WashablePart {
 export interface ItemSprayResult {
   grimeRemoved: number;
   heavyBreakthrough: boolean;
+  needsSoapHit?: boolean;
+  soapApplied?: number;
   percentClean: number;
 }
 
@@ -183,6 +187,8 @@ export class Item3DSimulation {
     const imageData = ctx.createImageData(res, res);
     const totalCells = res * res;
     const grime = new Uint8Array(totalCells);
+    const stubborn = new Uint8Array(totalCells);
+    const soap = new Uint8Array(totalCells);
     const reachable = new Uint8Array(totalCells);
     const noise = new Uint8Array(totalCells);
 
@@ -226,6 +232,14 @@ export class Item3DSimulation {
       }
     }
 
+    // Thick baked-on patches on soap-required jobs resist plain water until foamed
+    if (this.job.requiresSoap) {
+      const soapThreshold = Math.round(168 - (this.job.soapRatio ?? 0.4) * 60);
+      for (let i = 0; i < totalCells; i++) {
+        if (grime[i]! >= soapThreshold) stubborn[i] = 220;
+      }
+    }
+
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.wrapS = wrapU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
@@ -256,6 +270,8 @@ export class Item3DSimulation {
       wrapU,
       cleanRgb: hexToRgb(cleanHex),
       grime,
+      stubborn,
+      soap,
       reachable,
       noise,
       initialGrimeSum: 0,
@@ -457,6 +473,7 @@ export class Item3DSimulation {
         const flag = part.reachable[i]!;
         if (flag === 0) {
           part.grime[i] = 0;
+          part.stubborn[i] = 0;
         } else {
           const g = part.grime[i]!;
           sum += g;
@@ -523,6 +540,226 @@ export class Item3DSimulation {
       case "fountain":
         this.buildFountain(res, seg);
         break;
+      case "tugboat":
+        this.buildTugboat(res, seg);
+        break;
+      case "locomotive":
+        this.buildLocomotive(res, seg);
+        break;
+    }
+  }
+
+  private buildTugboat(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Crimson lower hull
+    this.addWashablePart({
+      id: "hull",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.2, 0.62, 2.5)),
+      cleanHex: 0xdc2626,
+      res,
+      wrapU: false,
+      metalness: 0.24,
+      roughness: 0.36,
+      areaWeight: 1.5,
+      position: [0, -0.86, 0],
+    });
+
+    // Charcoal keel running along the hull bottom
+    this.addWashablePart({
+      id: "keel",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.34, 0.2, 2.0)),
+      cleanHex: 0x1e293b,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.3,
+      roughness: 0.48,
+      position: [0, -1.26, 0],
+    });
+
+    // Bright white deck rail band
+    this.addWashablePart({
+      id: "deck",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.28, 0.16, 2.6)),
+      cleanHex: 0xf8fafc,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.14,
+      roughness: 0.34,
+      position: [0, -0.47, 0],
+    });
+
+    // Cream wheelhouse cabin
+    this.addWashablePart({
+      id: "wheelhouse",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.92, 0.82, 1.08)),
+      cleanHex: 0xfef3c7,
+      res,
+      wrapU: false,
+      metalness: 0.16,
+      roughness: 0.34,
+      areaWeight: 1.15,
+      position: [0, 0.03, 0.3],
+    });
+
+    // Sky-blue bridge window band
+    this.addWashablePart({
+      id: "bridge_windows",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.98, 0.24, 1.14)),
+      cleanHex: 0x38bdf8,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.45,
+      roughness: 0.18,
+      position: [0, 0.28, 0.3],
+    });
+
+    // Teal wheelhouse roof
+    this.addWashablePart({
+      id: "cabin_roof",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.06, 0.12, 1.22)),
+      cleanHex: 0x0f766e,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.2,
+      roughness: 0.32,
+      position: [0, 0.5, 0.3],
+    });
+
+    // Black & yellow smokestack
+    this.addWashablePart({
+      id: "smokestack",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.22, 0.26, 0.82, seg)),
+      cleanHex: 0xfacc15,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.28,
+      roughness: 0.34,
+      position: [0, 0.42, -0.62],
+    });
+
+    // Chunky rubber bow bumper
+    this.addWashablePart({
+      id: "bow_bumper",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.2, 0.2, 1.1, seg)),
+      cleanHex: 0x334155,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.1,
+      roughness: 0.7,
+      position: [0, -0.74, 1.32],
+      rotation: [0, 0, Math.PI / 2],
+    });
+  }
+
+  private buildLocomotive(res: number, seg: number): void {
+    const smallRes = Math.max(32, Math.round(res * 0.7));
+
+    // Long black boiler barrel lying along Z
+    this.addWashablePart({
+      id: "boiler",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.5, 0.5, 1.8, seg)),
+      cleanHex: 0x1f2937,
+      res,
+      wrapU: true,
+      metalness: 0.42,
+      roughness: 0.34,
+      areaWeight: 1.4,
+      position: [0, -0.05, 0.38],
+      rotation: [Math.PI / 2, 0, 0],
+    });
+
+    // Crimson driver cab
+    this.addWashablePart({
+      id: "cab",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.08, 1.12, 0.84)),
+      cleanHex: 0xb91c1c,
+      res,
+      wrapU: false,
+      metalness: 0.22,
+      roughness: 0.34,
+      areaWeight: 1.2,
+      position: [0, 0.2, -0.92],
+    });
+
+    // Black cab roof
+    this.addWashablePart({
+      id: "cab_roof",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(1.2, 0.12, 0.98)),
+      cleanHex: 0x0f172a,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.3,
+      roughness: 0.4,
+      position: [0, 0.82, -0.92],
+    });
+
+    // Running chassis frame underneath
+    this.addWashablePart({
+      id: "chassis",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.86, 0.22, 2.7)),
+      cleanHex: 0x7f1d1d,
+      res,
+      wrapU: false,
+      metalness: 0.3,
+      roughness: 0.44,
+      areaWeight: 1.2,
+      position: [0, -0.68, -0.1],
+    });
+
+    // Brass smokestack chimney
+    this.addWashablePart({
+      id: "chimney",
+      geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.2, 0.14, 0.58, seg)),
+      cleanHex: 0xd97706,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.62,
+      roughness: 0.24,
+      position: [0, 0.68, 0.98],
+    });
+
+    // Golden steam dome
+    this.addWashablePart({
+      id: "steam_dome",
+      geometry: new THREE.SphereGeometry(0.22, seg, Math.max(8, Math.round(seg * 0.6))),
+      cleanHex: 0xf59e0b,
+      res: smallRes,
+      wrapU: true,
+      metalness: 0.6,
+      roughness: 0.24,
+      position: [0, 0.48, 0.24],
+    });
+
+    // Angled steel cowcatcher
+    this.addWashablePart({
+      id: "cowcatcher",
+      geometry: applyAtlasBoxUVs(new THREE.BoxGeometry(0.9, 0.36, 0.3)),
+      cleanHex: 0x64748b,
+      res: smallRes,
+      wrapU: false,
+      metalness: 0.5,
+      roughness: 0.3,
+      position: [0, -0.76, 1.42],
+      rotation: [0.5, 0, 0],
+    });
+
+    // Six crimson driving wheels
+    const wheelZ = [0.9, 0.12, -0.66];
+    for (let i = 0; i < wheelZ.length; i++) {
+      for (const side of [-1, 1]) {
+        this.addWashablePart({
+          id: `wheel_${i}_${side > 0 ? "r" : "l"}`,
+          geometry: applySeparateCylinderUVs(new THREE.CylinderGeometry(0.32, 0.32, 0.16, seg)),
+          cleanHex: 0xdc2626,
+          res: smallRes,
+          wrapU: true,
+          metalness: 0.32,
+          roughness: 0.4,
+          position: [side * 0.54, -0.86, wheelZ[i]!],
+          rotation: [0, 0, Math.PI / 2],
+        });
+      }
     }
   }
 
@@ -1838,7 +2075,8 @@ export class Item3DSimulation {
     const cy = Math.max(0, Math.min(res - 1, (1 - v) * res));
 
     // Focused UV brush radius for deliberate, satisfying multi-pass washing
-    const baseRadius = nozzle === "fan" ? res * 0.115 : res * 0.055;
+    const baseRadius =
+      nozzle === "fan" ? res * 0.115 : nozzle === "soap" ? res * 0.13 : res * 0.055;
     const radius = Math.max(2.2, baseRadius / Math.sqrt(part.areaWeight));
     const r2 = radius * radius;
 
@@ -1849,6 +2087,9 @@ export class Item3DSimulation {
     let maxX = -1;
     let grimeRemoved = 0;
     let heavyCleared = 0;
+    let soapApplied = 0;
+    let needsSoapHits = 0;
+    let dirtyVisual = false;
 
     for (let y = yStart; y <= yEnd; y++) {
       const dy = y - cy;
@@ -1869,21 +2110,59 @@ export class Item3DSimulation {
 
         const idx = rowOffset + x;
         const current = part.grime[idx]!;
-        if (current === 0) continue;
+        const curSoap = part.soap[idx]!;
+        if (current === 0 && curSoap === 0) continue;
 
         const falloff = 1 - d2 * 0.65;
+
+        if (nozzle === "soap") {
+          if (current === 0) continue;
+          const prevStub = part.stubborn[idx]!;
+          if (prevStub > 0) {
+            const nextStub = Math.max(0, prevStub - Math.round(200 * falloff));
+            if (nextStub < prevStub) {
+              part.stubborn[idx] = nextStub;
+              if (prevStub > 20 && nextStub <= 20) heavyCleared++;
+            }
+          }
+          const nextSoap = Math.min(255, curSoap + Math.round(160 * falloff));
+          if (nextSoap > curSoap) {
+            part.soap[idx] = nextSoap;
+            soapApplied += nextSoap - curSoap;
+          }
+          dirtyVisual = true;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          continue;
+        }
+
+        // Water can't cut through un-foamed stubborn grime
+        if (part.stubborn[idx]! > 20) {
+          needsSoapHits++;
+          continue;
+        }
+
+        if (curSoap > 0) {
+          const nextSoap = Math.max(0, curSoap - Math.round(190 * falloff));
+          if (nextSoap !== curSoap) {
+            part.soap[idx] = nextSoap;
+            dirtyVisual = true;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+          }
+        }
+        if (current === 0) continue;
+
+        const soapBoost = curSoap > 25 ? 2.1 : 1.0;
         const power =
-          nozzle === "narrow"
-            ? 140 * falloff
-            : current > 145
-              ? 16 * falloff
-              : 56 * falloff;
+          (nozzle === "narrow" ? 140 : current > 145 ? 16 : 56) * falloff * soapBoost;
 
         const next = current <= power + 6 ? 0 : Math.round(current - power);
         const diff = current - next;
         if (diff > 0) {
           if (current >= 155 && next < 155) heavyCleared++;
           part.grime[idx] = next;
+          if (next === 0) part.soap[idx] = 0;
           part.remainingGrimeSum -= diff;
           this.totalRemainingGrime -= diff;
           const flag = part.reachable[idx]!;
@@ -1893,6 +2172,7 @@ export class Item3DSimulation {
             this.totalFaceRemaining[b] = Math.max(0, this.totalFaceRemaining[b]! - diff);
           }
           grimeRemoved += diff;
+          dirtyVisual = true;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
         }
@@ -1901,7 +2181,7 @@ export class Item3DSimulation {
 
     if (this.totalRemainingGrime < 0) this.totalRemainingGrime = 0;
 
-    if (grimeRemoved > 0) {
+    if (dirtyVisual) {
       if (part.wrapU && maxX - minX > res * 0.5) {
         this.rebuildPartRect(part, 0, yStart, res - 1, yEnd);
       } else if (maxX >= minX) {
@@ -1917,6 +2197,8 @@ export class Item3DSimulation {
 
     return {
       grimeRemoved,
+      soapApplied,
+      needsSoapHit: needsSoapHits >= 3,
       heavyBreakthrough: heavyCleared >= 3,
       percentClean: this.getPercentClean(),
     };
@@ -1925,6 +2207,8 @@ export class Item3DSimulation {
   public clearAllRemaining(): void {
     for (const part of this.parts) {
       part.grime.fill(0);
+      part.stubborn.fill(0);
+      part.soap.fill(0);
       part.remainingGrimeSum = 0;
       part.faceRemaining.fill(0);
       this.rebuildPartRect(part, 0, 0, part.res - 1, part.res - 1);
@@ -2068,7 +2352,10 @@ export class Item3DSimulation {
             }
             const sx = Math.min(sample - 1, Math.floor((x / res) * sample));
             const restoredVal = grid[sy * sample + sx]!;
-            const clamped = restoredVal <= 18 ? 0 : Math.min(part.grime[idx]!, restoredVal);
+            const original = part.grime[idx]!;
+            const clamped = restoredVal <= 18 ? 0 : Math.min(original, restoredVal);
+            // Cells already washed down were necessarily soaped first
+            if (clamped < original - 24) part.stubborn[idx] = 0;
             part.grime[idx] = clamped;
             partRem += clamped;
             if (flag >= 1 && flag <= 6) {
@@ -2110,9 +2397,11 @@ export class Item3DSimulation {
       for (let x = x0; x <= x1; x++) {
         const idx = rowOffset + x;
         const val = part.grime[idx]!;
+        const soapVal = part.soap[idx]!;
+        const stubVal = part.stubborn[idx]!;
         const p = idx * 4;
 
-        if (val === 0) {
+        if (val === 0 && soapVal === 0) {
           data[p] = cr;
           data[p + 1] = cg;
           data[p + 2] = cb;
@@ -2120,19 +2409,40 @@ export class Item3DSimulation {
           continue;
         }
 
-        const alpha = Math.min(0.95, 0.22 + (val / 255) * 0.74);
+        const alpha = val === 0 ? 0 : Math.min(0.95, 0.22 + (val / 255) * 0.74);
         const heavyFactor = Math.max(0, Math.min(1, (val - 110) / 110));
         const grain = (part.noise[idx]! - 15) * 0.85;
         const hatch = (x + y) % 4 === 0 ? -14 : (x - y) % 6 === 0 ? 9 : 0;
         const heavyDot = val >= 155 && x % 3 === 0 && y % 3 === 0 ? -24 : 0;
 
-        const gr = lr + (hr - lr) * heavyFactor + grain + hatch + heavyDot;
-        const gg = lg + (hg - lg) * heavyFactor + grain + hatch + heavyDot;
-        const gb = lb + (hb - lb) * heavyFactor + grain + hatch + heavyDot;
+        let gr = lr + (hr - lr) * heavyFactor + grain + hatch + heavyDot;
+        let gg = lg + (hg - lg) * heavyFactor + grain + hatch + heavyDot;
+        let gb = lb + (hb - lb) * heavyFactor + grain + hatch + heavyDot;
 
-        data[p] = Math.max(0, Math.min(255, Math.round(cr * (1 - alpha) + gr * alpha)));
-        data[p + 1] = Math.max(0, Math.min(255, Math.round(cg * (1 - alpha) + gg * alpha)));
-        data[p + 2] = Math.max(0, Math.min(255, Math.round(cb * (1 - alpha) + gb * alpha)));
+        // Hardened stubborn grime: darker glossy tar with crosshatch cue
+        if (stubVal > 20) {
+          const tarCross = (x + y) % 3 === 0 || (x - y + 300) % 3 === 0 ? -16 : 10;
+          gr = gr * 0.58 + tarCross;
+          gg = gg * 0.54 + tarCross;
+          gb = gb * 0.62 + tarCross;
+        }
+
+        let outR = cr * (1 - alpha) + gr * alpha;
+        let outG = cg * (1 - alpha) + gg * alpha;
+        let outB = cb * (1 - alpha) + gb * alpha;
+
+        // Frothy white-lilac soap foam with bubble highlights
+        if (soapVal > 0) {
+          const foamMix = Math.min(0.75, (soapVal / 255) * 0.7);
+          const bubble = (x * 3 + y * 5) % 9 === 0 ? 14 : 0;
+          outR = outR * (1 - foamMix) + (240 + bubble) * foamMix;
+          outG = outG * (1 - foamMix) + (234 + bubble) * foamMix;
+          outB = outB * (1 - foamMix) + 255 * foamMix;
+        }
+
+        data[p] = Math.max(0, Math.min(255, Math.round(outR)));
+        data[p + 1] = Math.max(0, Math.min(255, Math.round(outG)));
+        data[p + 2] = Math.max(0, Math.min(255, Math.round(outB)));
         data[p + 3] = 255;
       }
     }

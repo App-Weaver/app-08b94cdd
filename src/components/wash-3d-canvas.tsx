@@ -244,6 +244,7 @@ export function Wash3DCanvas({
     let lastProgressAt = 0;
     let lastSnapshotAt = 0;
     let shakeMag = 0;
+    let soapHintUntil = 0;
     let sprayFrames = 0;
     let productiveFrames = 0;
 
@@ -268,19 +269,24 @@ export function Wash3DCanvas({
         const a = Math.random() * Math.PI * 2;
         const sp = activeNozzle === "narrow" ? 2.0 + Math.random() * 3.0 : 1.2 + Math.random() * 2.2;
         const isGrime = grimeRemoved > 30 && i === 0;
+        const isSoap = activeNozzle === "soap";
         particles.push({
-          x: x + (Math.random() - 0.5) * (activeNozzle === "fan" ? 24 : 8),
+          x: x + (Math.random() - 0.5) * (activeNozzle === "narrow" ? 8 : 26),
           y: y + (Math.random() - 0.5) * 10,
-          vx: Math.cos(a) * sp,
-          vy: Math.sin(a) * sp - 0.7,
+          vx: Math.cos(a) * (isSoap ? sp * 0.65 : sp),
+          vy: Math.sin(a) * (isSoap ? sp * 0.65 : sp) - (isSoap ? 1.1 : 0.7),
           life: 0,
-          maxLife: 14 + Math.random() * 14,
-          size: isGrime ? 2.8 : 2.1,
-          color: isGrime
-            ? `rgba(${gr},${gg},${gb},0.88)`
-            : i % 2 === 0
-              ? "rgba(224,242,254,0.92)"
-              : "rgba(56,189,248,0.85)",
+          maxLife: isSoap ? 22 + Math.random() * 14 : 14 + Math.random() * 14,
+          size: isSoap ? 3.2 + Math.random() * 1.6 : isGrime ? 2.8 : 2.1,
+          color: isSoap
+            ? i % 2 === 0
+              ? "rgba(255,255,255,0.92)"
+              : "rgba(216,180,254,0.88)"
+            : isGrime
+              ? `rgba(${gr},${gg},${gb},0.88)`
+              : i % 2 === 0
+                ? "rgba(224,242,254,0.92)"
+                : "rgba(56,189,248,0.85)",
         });
       }
     };
@@ -309,10 +315,10 @@ export function Wash3DCanvas({
       w: number,
       h: number,
       activeNozzle: NozzleType,
-    ): { grimeRemoved: number; heavyBreakthrough: boolean; hit: boolean } => {
-      // Fan nozzle casts 3 tightly offset rays for controlled wide coverage
+    ): { grimeRemoved: number; soapApplied: number; needsSoapHit: boolean; heavyBreakthrough: boolean; hit: boolean } => {
+      // Fan and Soap nozzles cast 3 tightly offset rays for controlled wide coverage
       const offsets =
-        activeNozzle === "fan"
+        activeNozzle === "fan" || activeNozzle === "soap"
           ? [
               [0, 0],
               [-7, 0],
@@ -321,6 +327,8 @@ export function Wash3DCanvas({
           : [[0, 0]];
 
       let totalRemoved = 0;
+      let totalSoap = 0;
+      let anyNeedsSoap = false;
       let anyHeavy = false;
       let anyHit = false;
 
@@ -336,10 +344,18 @@ export function Wash3DCanvas({
         const partIdx = first.object.userData.partIndex as number;
         const res = sim.applySprayAtUV(partIdx, first.uv.x, first.uv.y, activeNozzle);
         totalRemoved += res.grimeRemoved;
+        totalSoap += res.soapApplied ?? 0;
+        if (res.needsSoapHit) anyNeedsSoap = true;
         if (res.heavyBreakthrough) anyHeavy = true;
       }
 
-      return { grimeRemoved: totalRemoved, heavyBreakthrough: anyHeavy, hit: anyHit };
+      return {
+        grimeRemoved: totalRemoved,
+        soapApplied: totalSoap,
+        needsSoapHit: anyNeedsSoap,
+        heavyBreakthrough: anyHeavy,
+        hit: anyHit,
+      };
     };
 
     const applySpraySegment = (x0: number, y0: number, x1: number, y1: number) => {
@@ -356,6 +372,8 @@ export function Wash3DCanvas({
       const steps = Math.min(10, Math.max(1, Math.ceil(dist / stepPx)));
 
       let grimeRemoved = 0;
+      let soapApplied = 0;
+      let anyNeedsSoap = false;
       let heavyBreakthrough = false;
       let hitAny = false;
 
@@ -365,13 +383,18 @@ export function Wash3DCanvas({
         const sy = y0 + (y1 - y0) * t;
         const r = raycastSprayPoint(sx, sy, w, h, activeNozzle);
         grimeRemoved += r.grimeRemoved;
+        soapApplied += r.soapApplied;
+        if (r.needsSoapHit) anyNeedsSoap = true;
         if (r.heavyBreakthrough) heavyBreakthrough = true;
         if (r.hit) hitAny = true;
       }
 
       sprayHittingObject = hitAny;
       sprayFrames++;
-      if (grimeRemoved > 0) productiveFrames++;
+      if (grimeRemoved > 0 || soapApplied > 0) productiveFrames++;
+      if (anyNeedsSoap && grimeRemoved === 0 && activeNozzle !== "soap") {
+        soapHintUntil = performance.now() + 1700;
+      }
 
       const intensity = Math.min(1, grimeRemoved / 1800);
       audioRef.current?.setSprayState(true, activeNozzle, hitAny ? Math.max(0.15, intensity) : 0.05);
@@ -715,18 +738,46 @@ export function Wash3DCanvas({
         overlayCtx.restore();
       }
 
-      // 3. Active pressurized water spray beam following finger directly
+      // 2b. Compact hint when plain water deflects off stubborn soap-required grime
+      if (now < soapHintUntil && !completed) {
+        const cx = w * 0.5;
+        const cy = 28;
+        overlayCtx.save();
+        overlayCtx.fillStyle = "rgba(88, 28, 135, 0.92)";
+        const pillW = 224;
+        const pillH = 30;
+        overlayCtx.beginPath();
+        overlayCtx.roundRect(cx - pillW / 2, cy - pillH / 2, pillW, pillH, 15);
+        overlayCtx.fill();
+        overlayCtx.strokeStyle = "#E9D5FF";
+        overlayCtx.lineWidth = 1.5;
+        overlayCtx.stroke();
+        overlayCtx.fillStyle = "#FFFFFF";
+        overlayCtx.font = "700 11.5px system-ui, sans-serif";
+        overlayCtx.textAlign = "center";
+        overlayCtx.textBaseline = "middle";
+        overlayCtx.fillText("Thick grime · Coat with Soap first!", cx, cy + 0.5);
+        overlayCtx.restore();
+      }
+
+      // 3. Active pressurized water / soap spray beam following finger directly
       if (sprayingPointerId !== null && !completed) {
         const activeNozzle = nozzleRef.current;
         const originX = w * 0.5 + (sprayScreenX - w * 0.5) * 0.25;
         const originY = h + 28;
-        const spread = activeNozzle === "fan" ? 26 : 8;
+        const spread = activeNozzle === "fan" ? 26 : activeNozzle === "soap" ? 30 : 8;
 
         overlayCtx.save();
         const grad = overlayCtx.createLinearGradient(originX, originY, sprayScreenX, sprayScreenY);
-        grad.addColorStop(0, "rgba(14, 165, 233, 0.72)");
-        grad.addColorStop(0.65, "rgba(186, 230, 253, 0.55)");
-        grad.addColorStop(1, "rgba(255, 255, 255, 0.88)");
+        if (activeNozzle === "soap") {
+          grad.addColorStop(0, "rgba(168, 85, 247, 0.62)");
+          grad.addColorStop(0.6, "rgba(233, 213, 255, 0.68)");
+          grad.addColorStop(1, "rgba(255, 255, 255, 0.92)");
+        } else {
+          grad.addColorStop(0, "rgba(14, 165, 233, 0.72)");
+          grad.addColorStop(0.65, "rgba(186, 230, 253, 0.55)");
+          grad.addColorStop(1, "rgba(255, 255, 255, 0.88)");
+        }
 
         overlayCtx.fillStyle = grad;
         overlayCtx.beginPath();
